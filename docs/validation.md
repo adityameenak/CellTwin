@@ -40,6 +40,7 @@ Reference files are in `datasets/synthetic/` (see the README there).
 | Identifiability | Coarse constant-current data trigger correlation, sensitivity and sampling warnings; zero current gives rank deficiency; estimates on bounds are flagged |
 | Data | Unit conversion, column mapping, sign flip, datetime parsing, missing/duplicate/non-monotonic detection, no filling or dropping |
 | Workflow | Full CSV-based calibration and validation; warnings on calibration-data reuse and temperature mismatch |
+| McMaster adapter and pseudo-OCV | `meas` struct parsing, file-name parsing, sign conversion, repeated-timestamp policy, symmetric-overpotential OCV recovery; real-file checks when data are present |
 | NASA adapter | Struct-array parsing, date vectors, sign conversion, NASA capacity convention, complex EIS fits, missing values, malformed files (synthetic format fixture); real-file regression tests when data are present |
 
 Run them with `pytest`.
@@ -75,10 +76,20 @@ discharge `Capacity` values (capacity to 2.7 V):
 This is the first check of CellTwin on experimental data. It covers data handling and
 capacity analysis only.
 
-### Equivalent-circuit model (pending)
+### Equivalent-circuit model: LG 18650HG2 at 25 °C (done)
 
-The NASA data cannot validate the Thevenin model. They contain no OCV
-characterization, and their 9–19 s sampling does not resolve RC time constants, even
-for the square-wave discharges of batteries 25–28. ECM validation requires a public
-dataset with OCV tests and fast-sampled dynamic or pulse profiles, with its licence
-checked.
+The NASA data cannot validate the Thevenin model: there is no OCV characterization,
+and the 9–19 s sampling does not resolve RC time constants. The
+[LG 18650HG2 dataset](datasets/lg_hg2.md) (CC BY 4.0) provides C/20 OCV tests, HPPC
+pulses and drive cycles sampled at 0.1 s. At 25 °C:
+
+- **OCV**: averaged C/20 branches. Relaxed rest voltages lie a median 5.5 mV below it.
+- **Calibration** on HPPC: R0 = 22.2 mΩ, R1 = 36.9 mΩ, τ1 = 62 s. Calibration
+  residual is 11–14 mV RMS above 20 % SOC and 45 mV below.
+- **Prediction** of 11 unseen drive cycles: median RMSE 34.0 mV over the whole cycle,
+  and 18.3 / 22.3 / 14.7 / 66.2 mV in the 0.8–1 / 0.5–0.8 / 0.2–0.5 / 0–0.2 SOC bands.
+  US06 is worst (42.3 mV).
+
+The residual structure points to SOC-dependent parameters, a second RC branch, OCV
+hysteresis and current-dependent resistance as the next model improvements. One cell
+at one temperature has been validated so far.

@@ -89,6 +89,7 @@ sample, which matches the model's default discretization.
 | Dataset | Module | Documentation |
 |---|---|---|
 | NASA PCoE Li-ion Battery Data Set | `celltwin.data.adapters.nasa` | [NASA PCoE battery data](datasets/nasa.md) |
+| LG 18650HG2 (McMaster University) | `celltwin.data.adapters.mcmaster` | [LG 18650HG2](datasets/lg_hg2.md) |
 
 ## Writing an adapter for a public dataset
 

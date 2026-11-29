@@ -8,6 +8,19 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- `celltwin.data.adapters.mcmaster`: adapter for McMaster University cell-test exports.
+  - Verified on the LG 18650HG2 dataset (CC BY 4.0).
+  - Charge-positive current is converted on import.
+  - Repeated cycler timestamps follow a documented keep-last policy, recorded in the
+    metadata.
+  - Includes file-name parsing and test lookup.
+- `celltwin.estimation.pseudo_ocv_from_low_rate_test`: OCV-SOC curve from a C/20
+  discharge/charge test (branch average, each branch normalized by its own throughput).
+- `examples/lg_hg2_validation.py`: first experimental validation of the 1RC model.
+  - Calibrated on HPPC; predicts 11 unseen drive cycles at 25 °C.
+  - Median RMSE 34.0 mV over the whole cycle; 14.7–22.3 mV between 20 % and 100 % SOC,
+    66.2 mV below 20 %.
+- LG 18650HG2 dataset documentation page with observed data characteristics and results.
 - `celltwin.data.adapters.nasa`: adapter for the NASA PCoE Li-ion Battery Data Set.
   - Loads `B00xx.mat` files into `NASABatteryRecord`.
   - Converts charge/discharge operations to discharge-positive `CyclingData`.
