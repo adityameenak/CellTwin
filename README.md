@@ -181,10 +181,10 @@ Further detail: [`docs/theory.md`](docs/theory.md),
 | Area | Capabilities |
 |---|---|
 | Data | CSV/DataFrame import, configurable column mapping, unit conversion (time, current, voltage, capacity, temperature, absolute timestamps), sign-convention conversion, validation report (missing values, duplicates, non-monotonic time, gaps, implausible ranges), standardized `CyclingData` representation |
-| Dataset adapters | NASA PCoE Li-ion Battery Data Set (`.mat`): charge/discharge operations as `CyclingData`, capacity and EIS (Re, Rct) summaries. Raw data are downloaded by the user, never redistributed ([docs](docs/datasets/nasa.md)) |
+| Dataset adapters | LG 18650HG2 / McMaster format (`.mat`): C/20, HPPC and drive-cycle tests as `CyclingData`, with documented handling of repeated timestamps ([docs](docs/datasets/lg_hg2.md)). NASA PCoE Li-ion Battery Data Set (`.mat`): charge/discharge operations as `CyclingData`, capacity and EIS (Re, Rct) summaries. Raw data are downloaded by the user, never redistributed ([docs](docs/datasets/nasa.md)) |
 | Preprocessing | Charge/discharge/rest identification, step labelling, Coulomb counting (trapezoid / zero-order hold), charge and discharge throughput, capacity to a voltage cut-off, per-cycle capacity, energy, Coulombic and energy efficiency |
 | Models | First-order Thevenin ECM with user-supplied OCV-SOC curve (PCHIP or linear), exact solver for irregular sampling, voltage/SOC operating limits with warn/stop/raise behaviour |
-| Estimation | R0, R1, C1 and initial SOC by bounded least squares; standard errors, correlations, identifiability warnings; RMSE, MAE, max error, bias |
+| Estimation | Pseudo-OCV extraction from low-rate (C/20) discharge/charge tests. R0, R1, C1 and initial SOC by bounded least squares; standard errors, correlations, identifiability warnings; RMSE, MAE, max error, bias |
 | Validation | Separate evaluation datasets with automatic detection of calibration-data reuse and temperature mismatch |
 | Visualization | Voltage/current/temperature vs time, SOC, model states, measured vs simulated voltage with residuals, residual histograms, capacity vs cycle, OCV vs SOC |
 | Synthetic data | Reproducible, clearly labelled HPPC-style, dynamic and constant-current datasets from known parameters |
@@ -220,7 +220,30 @@ The automated test suite checks:
   deficiency for zero-current data;
 - detection of a wrong current sign convention, invalid inputs and data-quality issues.
 
-### First experimental data: NASA PCoE Battery Data Set
+### Equivalent-circuit model on experimental data: LG 18650HG2, 25 °C
+
+The 1RC model was calibrated and validated on the
+[LG 18650HG2 dataset](docs/datasets/lg_hg2.md) (Kollmeyer, Naguib and Skells, McMaster
+University, CC BY 4.0):
+
+- **OCV**: pseudo-OCV from the C/20 discharge/charge test.
+- **Calibration**: R0, R1 and C1 fitted on the HPPC pulse test.
+- **Validation**: 11 drive cycles the model never saw (UDDS, LA92, US06, Mixed1–8),
+  sampled at 0.1 s.
+
+| Prediction RMSE (median of 11 cycles) | SOC 0.8–1 | 0.5–0.8 | 0.2–0.5 | 0–0.2 | Whole cycle |
+|---|---|---|---|---|---|
+| CellTwin 1RC, constant parameters | 18.3 mV | 22.3 mV | 14.7 mV | 66.2 mV | 34.0 mV |
+
+The model captures the fast dynamics, but errors grow below 20 % SOC and on the most
+aggressive profile (US06, up to 6C, 42 mV RMSE). The measured relaxation has a slow
+tail that one RC branch cannot reproduce, and the OCV hysteresis is not modelled.
+These are quantified starting points for model improvements, not performance claims
+beyond this cell and temperature.
+
+![LG HG2 validation RMSE](docs/images/lg_hg2_validation_rmse.png)
+
+### Data pipeline on experimental data: NASA PCoE Battery Data Set
 
 The data pipeline has been checked against real cycling data from the
 [NASA PCoE Battery Data Set](docs/datasets/nasa.md) (Saha and Goebel, 2007). NASA's
@@ -252,19 +275,20 @@ Validation against public experimental datasets is a roadmap item.
 - No OCV hysteresis; capacity and OCV must be known from separate tests.
 - Calibration assumes the record starts relaxed.
 - Standard errors do not include uncertainty of fixed inputs or model-form error.
-- Dataset adapters: generic CSV and NASA PCoE only.
+- Dataset adapters: generic CSV, NASA PCoE and McMaster (LG 18650HG2) only.
 - No state estimation, online updating, degradation, thermal or electrochemical models.
-- The equivalent-circuit model is not yet validated on experimental data. Only the data
-  pipeline has been checked on real data (NASA).
+- Experimental ECM validation so far covers one cell (LG 18650HG2) at one temperature
+  (25 °C). Errors are 15–22 mV RMS above 20 % SOC and up to ~80 mV below it.
 
 ## Roadmap
 
-1. **Experimental validation and adapters**: NASA PCoE adapter done (data-pipeline
-   validation). Next: a dataset with OCV characterization and fast-sampled dynamic
-   profiles for ECM validation (candidates such as CALCE or Oxford, licences to be
-   checked).
-2. **Richer ECMs**: 2RC, SOC- and temperature-dependent parameter look-up tables, OCV
-   hysteresis, OCV extraction from low-rate and GITT tests.
+1. **Experimental validation and adapters**: done for the NASA PCoE data (data
+   pipeline) and for LG 18650HG2 at 25 °C (ECM). Next: the remaining five LG HG2
+   temperatures and a second cell (e.g. the Samsung INR21700 30T dataset in the same
+   format).
+2. **Richer ECMs**, prioritized by the LG HG2 results: SOC-dependent parameters, a
+   second RC branch for slow relaxation, OCV hysteresis, temperature-dependent
+   parameters, and OCV extraction from GITT tests.
 3. **State estimation**: EKF/UKF for online SOC; recursive parameter estimation.
 4. **Digital-twin functionality**: sequential ingestion, online recalibration,
    parameter history, persistent state and serialization, prediction uncertainty.

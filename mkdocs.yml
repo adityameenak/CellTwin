@@ -22,6 +22,7 @@ nav:
   - Data format: data-format.md
   - Datasets:
       - NASA PCoE battery data: datasets/nasa.md
+      - LG 18650HG2 (McMaster): datasets/lg_hg2.md
   - Model theory: theory.md
   - Parameter estimation: parameter-estimation.md
   - Scientific validation: validation.md
