@@ -582,6 +582,11 @@ class SimulationResult:
     hysteresis_state
         Hysteresis state h in [-1, 1] (None without hysteresis); the hysteresis voltage
         is ``M * h``.
+    temperature_c
+        Cell temperature used to schedule temperature-dependent parameters [degC]
+        (None for temperature-independent parameters).
+    hysteresis_voltage_series_v
+        Hysteresis voltage ``M * h`` as simulated (M may vary with temperature).
     """
 
     time_s: NDArray[np.float64]
@@ -590,11 +595,13 @@ class SimulationResult:
     polarization_voltage_v: NDArray[np.float64]
     ocv_v: NDArray[np.float64]
     terminal_voltage_v: NDArray[np.float64]
-    parameters: CircuitParameters
+    parameters: Any
     limit_event: LimitEvent | None = None
     truncated: bool = False
     rc_voltages_v: NDArray[np.float64] | None = None
     hysteresis_state: NDArray[np.float64] | None = None
+    temperature_c: NDArray[np.float64] | None = None
+    hysteresis_voltage_series_v: NDArray[np.float64] | None = None
 
     def __len__(self) -> int:
         return self.time_s.size
@@ -602,7 +609,9 @@ class SimulationResult:
     @property
     def hysteresis_voltage_v(self) -> NDArray[np.float64]:
         """Hysteresis voltage ``M * h`` [V] (zeros without hysteresis)."""
-        if self.hysteresis_state is None or self.parameters.hysteresis_v is None:
+        if self.hysteresis_voltage_series_v is not None:
+            return self.hysteresis_voltage_series_v
+        if self.hysteresis_state is None or getattr(self.parameters, "hysteresis_v", None) is None:
             return np.zeros(self.time_s.size)
         return self.parameters.hysteresis_v * self.hysteresis_state
 
@@ -622,6 +631,8 @@ class SimulationResult:
         if self.hysteresis_state is not None:
             columns["hysteresis_state"] = self.hysteresis_state
             columns["hysteresis_voltage_v"] = self.hysteresis_voltage_v
+        if self.temperature_c is not None:
+            columns["temperature_c"] = self.temperature_c
         return pd.DataFrame(columns)
 
 
@@ -696,7 +707,7 @@ def integrate_hysteresis(
     time_s: NDArray[np.float64],
     current_a: NDArray[np.float64],
     capacity_ah: float,
-    hysteresis_rate: float,
+    hysteresis_rate: float | NDArray[np.float64],
     initial_state: float = 0.0,
     interpolation: CurrentInterpolation = "zoh",
 ) -> NDArray[np.float64]:
@@ -734,8 +745,10 @@ class TheveninModel:
     Parameters
     ----------
     parameters
-        Circuit parameters and capacity: constant (:class:`TheveninParameters`) or
-        tabulated over SOC (:class:`SOCDependentParameters`).
+        Circuit parameters and capacity: constant (:class:`TheveninParameters`),
+        tabulated over SOC (:class:`SOCDependentParameters`), or calibrated at several
+        temperatures (:class:`~celltwin.models.TemperatureDependentParameters`, which
+        requires ``temperature_c`` in :meth:`simulate`).
     ocv_curve
         Open-circuit voltage as a function of SOC.
     limits
@@ -759,14 +772,20 @@ class TheveninModel:
 
     def __init__(
         self,
-        parameters: CircuitParameters,
+        parameters: Any,
         ocv_curve: OCVCurve,
         limits: OperatingLimits | None = None,
         current_interpolation: CurrentInterpolation = "zoh",
     ) -> None:
-        if not isinstance(parameters, TheveninParameters | SOCDependentParameters):
+        from celltwin.models.temperature import TemperatureDependentParameters
+
+        if not isinstance(
+            parameters,
+            TheveninParameters | SOCDependentParameters | TemperatureDependentParameters,
+        ):
             raise ParameterError(
-                "parameters must be TheveninParameters or SOCDependentParameters."
+                "parameters must be TheveninParameters, SOCDependentParameters or "
+                "TemperatureDependentParameters."
             )
         if not isinstance(ocv_curve, OCVCurve):
             raise ParameterError("ocv_curve must be an OCVCurve instance.")
@@ -784,6 +803,7 @@ class TheveninModel:
         initial_polarization_v: float | ArrayLike = 0.0,
         on_limit: LimitAction = "warn",
         initial_hysteresis: float = 0.0,
+        temperature_c: ArrayLike | None = None,
     ) -> SimulationResult:
         """Simulate the response to a measured or synthetic current profile.
 
@@ -814,6 +834,10 @@ class TheveninModel:
             Hysteresis state at ``time_s[0]`` in [-1, 1]: -1 after a long discharge, +1
             after a long charge (e.g. a full CC-CV charge), 0 if unknown. Ignored when
             the model has no hysteresis.
+        temperature_c
+            Cell temperature [degC], one value per sample or a scalar. Required for
+            temperature-dependent parameters, which follow it sample by sample; the
+            capacity is evaluated at the first sample. Ignored otherwise.
 
         Returns
         -------
@@ -824,7 +848,26 @@ class TheveninModel:
         time, current = validate_time_current(time_s, current_a, min_samples=1)
         if not (np.isfinite(initial_soc) and 0.0 <= initial_soc <= 1.0):
             raise ParameterError(f"initial_soc must lie in [0, 1]; got {initial_soc!r}.")
+        from celltwin.models.temperature import TemperatureDependentParameters
+
         p = self.parameters
+        temperature = None
+        if isinstance(p, TemperatureDependentParameters):
+            if temperature_c is None:
+                raise ParameterError(
+                    "temperature_c is required for temperature-dependent parameters."
+                )
+            temperature = np.array(
+                np.broadcast_to(np.asarray(temperature_c, dtype=float), time.shape)
+            )
+            if not np.all(np.isfinite(temperature)):
+                raise ParameterError(
+                    "temperature_c contains non-finite values; CellTwin does not fill "
+                    "missing temperatures."
+                )
+            capacity = p.capacity_at(float(temperature[0]))
+        else:
+            capacity = p.capacity_ah
         initial_rc = np.atleast_1d(np.asarray(initial_polarization_v, dtype=float))
         if initial_rc.size == 1 and p.n_rc == 2:
             if initial_rc[0] != 0.0:
@@ -840,10 +883,25 @@ class TheveninModel:
             raise ParameterError("initial_hysteresis must lie in [-1, 1].")
 
         soc = initial_soc + integrate_soc_change(
-            time, current, p.capacity_ah, self.current_interpolation
+            time, current, capacity, self.current_interpolation
         )
-        if isinstance(p, TheveninParameters):
-            r0: float | NDArray[np.float64] = p.r0_ohm
+        hysteresis_rate: Any = p.hysteresis_rate if p.has_hysteresis else None
+        hysteresis_magnitude: Any = p.hysteresis_v if p.has_hysteresis else None
+        r0: float | NDArray[np.float64]
+        if isinstance(p, TemperatureDependentParameters):
+            at_samples = p.evaluate(soc, temperature)
+            at_intervals = p.evaluate(
+                0.5 * (soc[:-1] + soc[1:]),
+                0.5 * (temperature[:-1] + temperature[1:]),  # type: ignore[index]
+            )
+            r0 = at_samples.r0_ohm
+            branches = [(at_intervals.r1_ohm, at_intervals.c1_farad)]
+            if at_intervals.r2_ohm is not None:
+                branches.append((at_intervals.r2_ohm, at_intervals.c2_farad))  # type: ignore[arg-type]
+            hysteresis_rate = at_intervals.hysteresis_rate
+            hysteresis_magnitude = at_samples.hysteresis_v
+        elif isinstance(p, TheveninParameters):
+            r0 = p.r0_ohm
             branches = [(p.r1_ohm, p.c1_farad)]
             if p.r2_ohm is not None:
                 branches.append((p.r2_ohm, p.c2_farad))  # type: ignore[arg-type]
@@ -866,12 +924,12 @@ class TheveninModel:
             hysteresis_state = integrate_hysteresis(
                 time,
                 current,
-                p.capacity_ah,
-                p.hysteresis_rate,  # type: ignore[arg-type]
+                capacity,
+                hysteresis_rate,
                 initial_hysteresis,
                 self.current_interpolation,
             )
-            hysteresis_voltage = p.hysteresis_v * hysteresis_state  # type: ignore[operator]
+            hysteresis_voltage = hysteresis_magnitude * hysteresis_state
         ocv = self.ocv_curve.evaluate_or_nan(soc)
         terminal = ocv + hysteresis_voltage - current * r0 - polarization
 
@@ -889,6 +947,10 @@ class TheveninModel:
                 rc_voltages = rc_voltages[:, :end]
                 if hysteresis_state is not None:
                     hysteresis_state = hysteresis_state[:end]
+                if np.ndim(hysteresis_voltage) > 0:
+                    hysteresis_voltage = hysteresis_voltage[:end]  # type: ignore[index]
+                if temperature is not None:
+                    temperature = temperature[:end]
                 truncated = True
             elif on_limit == "warn":
                 warnings.warn(str(event), OperatingLimitWarning, stacklevel=2)
@@ -914,6 +976,10 @@ class TheveninModel:
             truncated=truncated,
             rc_voltages_v=rc_voltages,
             hysteresis_state=hysteresis_state,
+            temperature_c=temperature,
+            hysteresis_voltage_series_v=(
+                np.asarray(hysteresis_voltage) if hysteresis_state is not None else None
+            ),
         )
 
     def _first_limit_event(
