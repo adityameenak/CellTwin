@@ -181,7 +181,8 @@ Further detail: [`docs/theory.md`](docs/theory.md),
 | Area | Capabilities |
 |---|---|
 | Data | CSV/DataFrame import, configurable column mapping, unit conversion (time, current, voltage, capacity, temperature, absolute timestamps), sign-convention conversion, validation report (missing values, duplicates, non-monotonic time, gaps, implausible ranges), standardized `CyclingData` representation |
-| Preprocessing | Charge/discharge/rest identification, step labelling, Coulomb counting (trapezoid / zero-order hold), charge and discharge throughput, per-cycle capacity, energy, Coulombic and energy efficiency |
+| Dataset adapters | NASA PCoE Li-ion Battery Data Set (`.mat`): charge/discharge operations as `CyclingData`, capacity and EIS (Re, Rct) summaries. Raw data are downloaded by the user, never redistributed ([docs](docs/datasets/nasa.md)) |
+| Preprocessing | Charge/discharge/rest identification, step labelling, Coulomb counting (trapezoid / zero-order hold), charge and discharge throughput, capacity to a voltage cut-off, per-cycle capacity, energy, Coulombic and energy efficiency |
 | Models | First-order Thevenin ECM with user-supplied OCV-SOC curve (PCHIP or linear), exact solver for irregular sampling, voltage/SOC operating limits with warn/stop/raise behaviour |
 | Estimation | R0, R1, C1 and initial SOC by bounded least squares; standard errors, correlations, identifiability warnings; RMSE, MAE, max error, bias |
 | Validation | Separate evaluation datasets with automatic detection of calibration-data reuse and temperature mismatch |
@@ -219,6 +220,25 @@ The automated test suite checks:
   deficiency for zero-current data;
 - detection of a wrong current sign convention, invalid inputs and data-quality issues.
 
+### First experimental data: NASA PCoE Battery Data Set
+
+The data pipeline has been checked against real cycling data from the
+[NASA PCoE Battery Data Set](docs/datasets/nasa.md) (Saha and Goebel, 2007). NASA's
+reported discharge `Capacity` turns out to be the integral of measured current to the
+first loaded sample below 2.7 V. Integrating the imported, sign-converted current
+reproduces it with median relative difference ≤ 1e-6 for every battery except the
+square-wave cells 25–28 (≤ 1.2e-4), over 2,880 discharges of 34 batteries. This
+validates import, sign conversion and Coulomb counting on experimental data. It does
+**not** validate the equivalent-circuit model: the dataset contains no OCV tests and is
+sampled every 9–19 s, too coarse to resolve RC dynamics.
+
+![NASA capacity fade](docs/images/nasa_capacity_fade.png)
+
+*Capacity fade of NASA batteries 5, 6, 7 and 18 at 24 °C. Data: B. Saha and K. Goebel
+(2007), "Battery Data Set", NASA Prognostics Data Repository, NASA Ames Research Center.*
+
+### Synthetic reference results
+
 In the reference example (1 mV voltage noise), R0, R1 and C1 are recovered within 1 %
 and the prediction RMSE on the independent dynamic profile is about 1.0 mV, matching
 the injected noise. **These results verify the implementation only.** Data generated
@@ -232,14 +252,17 @@ Validation against public experimental datasets is a roadmap item.
 - No OCV hysteresis; capacity and OCV must be known from separate tests.
 - Calibration assumes the record starts relaxed.
 - Standard errors do not include uncertainty of fixed inputs or model-form error.
-- Only a generic CSV adapter; no dataset-specific adapters yet.
+- Dataset adapters: generic CSV and NASA PCoE only.
 - No state estimation, online updating, degradation, thermal or electrochemical models.
-- Not yet validated on experimental data.
+- The equivalent-circuit model is not yet validated on experimental data. Only the data
+  pipeline has been checked on real data (NASA).
 
 ## Roadmap
 
-1. **Experimental validation and adapters**: loaders for public datasets (e.g. NASA,
-   CALCE, Oxford), with licences checked per dataset.
+1. **Experimental validation and adapters**: NASA PCoE adapter done (data-pipeline
+   validation). Next: a dataset with OCV characterization and fast-sampled dynamic
+   profiles for ECM validation (candidates such as CALCE or Oxford, licences to be
+   checked).
 2. **Richer ECMs**: 2RC, SOC- and temperature-dependent parameter look-up tables, OCV
    hysteresis, OCV extraction from low-rate and GITT tests.
 3. **State estimation**: EKF/UKF for online SOC; recursive parameter estimation.

@@ -4,6 +4,25 @@ All notable changes are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `celltwin.data.adapters.nasa`: adapter for the NASA PCoE Li-ion Battery Data Set.
+  - Loads `B00xx.mat` files into `NASABatteryRecord`.
+  - Converts charge/discharge operations to discharge-positive `CyclingData`.
+  - Summarizes capacity (NASA-reported vs CellTwin-integrated) and EIS resistances.
+  - Documents format differences from the bundled README and the empirical meaning of
+    the `Capacity` field (integral to the first loaded sample below 2.7 V).
+- `discharge_capacity_to_cutoff`: discharge capacity until a voltage cut-off, ignoring
+  rest-period recovery.
+- `SERIES_COLORS` and `SEQUENTIAL_BLUES` plotting palettes.
+- `examples/nasa_validation.py`: first analysis on experimental data. Integrated
+  capacity agrees with NASA's values (median relative difference ≤ 1e-6 except
+  square-wave cells 25–28, ≤ 1.2e-4); it also covers capacity fade, EIS trends, and
+  why the dataset cannot validate ECM dynamics.
+- Dataset documentation page with download, checksum, terms and citation.
+
 ## [0.1.0] - 2026-11-29
 
 First development release: a calibrated static equivalent-circuit model.

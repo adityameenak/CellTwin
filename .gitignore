@@ -32,3 +32,6 @@ examples/output/
 .DS_Store
 .idea/
 .vscode/
+
+# Third-party raw datasets (downloaded locally, never committed)
+datasets/external/

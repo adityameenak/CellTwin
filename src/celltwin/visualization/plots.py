@@ -37,6 +37,22 @@ COLORS: Mapping[str, str] = {
     "muted": "#52514e",
 }
 
+SERIES_COLORS: tuple[str, ...] = (
+    "#2a78d6",  # blue
+    "#eb6834",  # orange
+    "#1baf7a",  # aqua
+    "#eda100",  # yellow
+    "#e87ba4",  # magenta
+    "#008300",  # green
+    "#6250d6",  # violet
+    "#e34948",  # red
+)
+"""Categorical colours in fixed order (checked for colour-vision-deficiency separation of
+adjacent slots). Assign in order; never cycle beyond eight series."""
+
+SEQUENTIAL_BLUES: tuple[str, ...] = ("#86b6ef", "#3987e5", "#1c5cab", "#0d366b")
+"""Ordinal light-to-dark blue steps, e.g. for early-to-late ageing states."""
+
 DEFAULT_STYLE: dict[str, Any] = {
     "figure.dpi": 110,
     "savefig.dpi": 300,
