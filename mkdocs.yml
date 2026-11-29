@@ -1,0 +1,49 @@
+site_name: CellTwin
+site_description: Calibrated lithium-ion battery models from experimental cycling data
+repo_name: CellTwin
+docs_dir: docs
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+  palette:
+    - scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Dark mode
+    - scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Light mode
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Data format: data-format.md
+  - Model theory: theory.md
+  - Parameter estimation: parameter-estimation.md
+  - Scientific validation: validation.md
+  - API reference: api.md
+  - Roadmap: roadmap.md
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+extra_javascript:
+  - javascripts/mathjax.js
+  - https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: numpy
+            show_source: false
+            members_order: source

@@ -1,0 +1,270 @@
+# CellTwin
+
+**Calibrated lithium-ion battery models from experimental cycling data.**
+
+CellTwin is an open-source scientific Python package that takes raw battery cycling
+data through to a calibrated, validated predictive model: data ingestion and
+validation, equivalent-circuit simulation, parameter estimation with identifiability
+diagnostics, and prediction on independent data.
+
+> **Status: v0.1.0 (alpha).** In this release CellTwin is a *calibrated static model*.
+> Parameters are estimated offline and then used for prediction. It does not yet
+> update states or parameters from streaming measurements, so it is not yet a digital
+> twin in the full sense. That is the goal of the roadmap below.
+
+---
+
+## Why CellTwin?
+
+Battery researchers routinely hold large amounts of cycling data and need models that
+reproduce them. The path from a cycler export to a trustworthy model is usually ad hoc:
+
+- vendor-specific column names, units and **current sign conventions**;
+- missing samples and duplicate or non-monotonic timestamps that are silently "fixed";
+- parameter fits reported without uncertainty or any check that the data can
+  actually identify the parameters;
+- accuracy quoted on the same data used for fitting.
+
+CellTwin makes each step explicit and checked. It never fills, interpolates or drops
+measurements behind your back. It reports when parameters are not identifiable, and
+it separates calibration data from validation data. It complements physics-based
+frameworks such as [PyBaMM](https://pybamm.org) rather than replacing them; PyBaMM
+integration is planned.
+
+## Installation
+
+CellTwin requires Python 3.11 or newer. It is not yet published on PyPI; install from
+a clone of the repository:
+
+```bash
+git clone <repository-url> CellTwin
+cd CellTwin
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+```
+
+Runtime dependencies: NumPy, SciPy, pandas and Matplotlib.
+
+## Quick start
+
+```python
+from celltwin import DigitalTwin, OCVCurve
+
+cell = DigitalTwin(nominal_capacity_ah=3.0, chemistry="NMC")
+
+# 1. Calibration data: canonical columns time_s, current_a (+ = discharge), voltage_v
+cell.load_data("datasets/synthetic/synthetic_hppc_calibration.csv")
+
+# 2. Known OCV-SOC relation (e.g. from a C/20 test or GITT)
+cell.set_ocv_curve(OCVCurve.from_csv("datasets/synthetic/synthetic_ocv_curve.csv"))
+
+# 3. Estimate R0, R1, C1 (initial SOC is inferred from the initial rest voltage)
+fit = cell.fit(model="thevenin", parameters=["R0", "R1", "C1"])
+print(fit.summary())  # estimates, standard errors, correlations, warnings
+
+# 4. Assess prediction on *independent* data
+evaluation = cell.evaluate("datasets/synthetic/synthetic_dynamic_validation.csv")
+print(evaluation.metrics)  # RMSE, MAE, max |error|, bias
+
+# 5. Simulate any current profile (here: 10 min at 0.5C discharge)
+import numpy as np
+
+time_s = np.arange(0.0, 600.0, 1.0)
+result = cell.simulate(current=np.full(time_s.size, 1.5), time=time_s, initial_soc=0.8)
+
+cell.plot_results()
+```
+
+Files from other cyclers are mapped with a `ColumnMapping`:
+
+```python
+from celltwin import ColumnMapping, load_csv
+
+mapping = ColumnMapping(
+    time="Test_Time(s)",
+    current="Current(mA)",
+    voltage="Voltage(V)",
+    temperature="Aux_Temperature(C)",
+    cycle_number="Cycle_Index",
+    current_unit="mA",
+    current_sign_convention="charge_positive",
+)
+data = load_csv("cell_01.csv", mapping, nominal_capacity_ah=2.0)
+print(data.validation.summary())
+```
+
+The complete workflow, including cycle statistics and an identifiability failure case,
+is in [`examples/end_to_end_synthetic.py`](examples/end_to_end_synthetic.py):
+
+```bash
+python examples/end_to_end_synthetic.py
+```
+
+## Conventions
+
+| Convention | Value |
+|---|---|
+| Current sign | **positive = discharge**, negative = charge (other conventions are converted on import) |
+| SOC | dimensionless, 0 to 1 |
+| SI units | time [s], current [A], voltage [V], resistance [Ohm], capacitance [F] |
+| Non-SI engineering units | charge [Ah] (1 Ah = 3600 C), energy [Wh], temperature [°C] |
+
+Column names carry their unit as a suffix (`time_s`, `current_a`, `charge_capacity_ah`).
+
+## Mathematical foundations
+
+### First-order Thevenin equivalent circuit
+
+An open-circuit voltage source in series with an ohmic resistance $R_0$ and one
+parallel $R_1C_1$ branch. With current $I$ positive during discharge:
+
+$$
+\frac{d\,\mathrm{SOC}}{dt} = -\frac{I}{3600\,Q}, \qquad
+\frac{dV_p}{dt} = -\frac{V_p}{R_1 C_1} + \frac{I}{C_1}, \qquad
+V = \mathrm{OCV}(\mathrm{SOC}) - I R_0 - V_p
+$$
+
+| Symbol | Unit | Physical meaning |
+|---|---|---|
+| $\mathrm{OCV}(\mathrm{SOC})$ | V | Equilibrium voltage of the electrode pair; a thermodynamic property, supplied as data |
+| $R_0$ | Ohm | Ohmic resistance: current collectors, electrodes, electrolyte, contacts; causes the instantaneous voltage step when current changes |
+| $R_1$ | Ohm | Polarization resistance: lumped charge-transfer and short-time mass-transport losses; sets the quasi-steady overpotential $I R_1$ |
+| $C_1$ | F | Polarization capacitance: lumped double-layer and short-time diffusion dynamics |
+| $\tau_1 = R_1 C_1$ | s | Relaxation time constant of the polarization voltage |
+| $Q$ | Ah | Usable capacity relating charge throughput to SOC |
+| $V_p$ | V | Polarization voltage across the RC branch (a state) |
+
+### Exact discretization
+
+Both state equations are linear, so CellTwin integrates them **exactly** between
+samples rather than with a finite-difference scheme. With $\Delta t_k = t_{k+1} - t_k$
+and $a_k = e^{-\Delta t_k/\tau_1}$, under a zero-order hold on current:
+
+$$
+V_{p,k+1} = a_k V_{p,k} + R_1 (1-a_k) I_k, \qquad
+\mathrm{SOC}_{k+1} = \mathrm{SOC}_k - \frac{I_k\,\Delta t_k}{3600\,Q}
+$$
+
+This is unconditionally stable for any step size and handles irregularly sampled
+experimental data with no resampling. A first-order-hold variant
+(`current_interpolation="linear"`) is exact for piecewise-linear current.
+
+### Parameter estimation
+
+Parameters are estimated by bounded nonlinear least squares on terminal voltage
+(`scipy.optimize.least_squares`, trust-region reflective). Resistances and capacitance
+are optimized as logarithms, which keeps them positive and well scaled. Capacity and
+the OCV curve are known inputs. From the Jacobian $J$ at the optimum, CellTwin reports:
+
+- standard errors from $\mathrm{Cov}(\hat\theta) \approx s^2 (J^\top J)^{-1}$;
+- the parameter correlation matrix, condition number and numerical rank;
+- RMS voltage sensitivities;
+- an `IdentifiabilityWarning` for rank deficiency, |correlation| > 0.95, relative
+  standard error > 50 %, estimates on a bound, negligible sensitivity, or an RC time
+  constant shorter than the sampling interval or longer than half the record.
+
+These statistics assume i.i.d. Gaussian residuals and a correct model. With real cells
+they are optimistic, and uncertainty in fixed inputs (initial SOC, OCV, capacity) is
+not propagated. Predictive accuracy must be judged on separate validation data.
+
+### Model assumptions
+
+Isothermal operation; constant parameters (no SOC, current, temperature or age
+dependence); one RC time constant; no OCV hysteresis; Coulombic efficiency of 1 in the
+SOC equation; and a calibration record that starts from a relaxed state ($V_p = 0$).
+
+Further detail: [`docs/theory.md`](docs/theory.md),
+[`docs/parameter-estimation.md`](docs/parameter-estimation.md).
+
+## Supported functionality (v0.1.0)
+
+| Area | Capabilities |
+|---|---|
+| Data | CSV/DataFrame import, configurable column mapping, unit conversion (time, current, voltage, capacity, temperature, absolute timestamps), sign-convention conversion, validation report (missing values, duplicates, non-monotonic time, gaps, implausible ranges), standardized `CyclingData` representation |
+| Preprocessing | Charge/discharge/rest identification, step labelling, Coulomb counting (trapezoid / zero-order hold), charge and discharge throughput, per-cycle capacity, energy, Coulombic and energy efficiency |
+| Models | First-order Thevenin ECM with user-supplied OCV-SOC curve (PCHIP or linear), exact solver for irregular sampling, voltage/SOC operating limits with warn/stop/raise behaviour |
+| Estimation | R0, R1, C1 and initial SOC by bounded least squares; standard errors, correlations, identifiability warnings; RMSE, MAE, max error, bias |
+| Validation | Separate evaluation datasets with automatic detection of calibration-data reuse and temperature mismatch |
+| Visualization | Voltage/current/temperature vs time, SOC, model states, measured vs simulated voltage with residuals, residual histograms, capacity vs cycle, OCV vs SOC |
+| Synthetic data | Reproducible, clearly labelled HPPC-style, dynamic and constant-current datasets from known parameters |
+
+## Example visualizations
+
+All figures below come from **synthetic data** generated by the same model structure
+(see [Scientific validation](#scientific-validation)).
+
+| Calibration fit (HPPC-style pulses) | Prediction on independent dynamic profile |
+|---|---|
+| ![Calibration fit](docs/images/calibration_fit.png) | ![Validation prediction](docs/images/validation_prediction.png) |
+
+| Fitted model states | OCV-SOC curve |
+|---|---|
+| ![Model states](docs/images/calibration_states.png) | ![OCV curve](docs/images/ocv_curve.png) |
+
+## Scientific validation
+
+Everything in v0.1.0 is verified against **synthetic data with known parameters**
+(`celltwin.data.synthetic`; every dataset is labelled `synthetic` in its metadata).
+The automated test suite checks:
+
+- the solver against closed-form RC responses (current step, relaxation, current ramp)
+  on irregular time grids, to ~1e-12 relative error;
+- exact SOC conservation for zero-net-charge profiles and agreement with independent
+  Coulomb counting;
+- numerical stability for step sizes from 1e-9 s to 1e6 s;
+- exact parameter recovery (relative error < 1e-6) from noise-free pulse data;
+- recovery within the reported uncertainty from noisy data, and Monte Carlo coverage
+  of the 2-sigma intervals over 30 noise realizations;
+- identifiability warnings for data that cannot resolve the RC dynamics, and rank
+  deficiency for zero-current data;
+- detection of a wrong current sign convention, invalid inputs and data-quality issues.
+
+In the reference example (1 mV voltage noise), R0, R1 and C1 are recovered within 1 %
+and the prediction RMSE on the independent dynamic profile is about 1.0 mV, matching
+the injected noise. **These results verify the implementation only.** Data generated
+by the fitted model's own structure cannot show that a 1RC model describes a real cell.
+Validation against public experimental datasets is a roadmap item.
+
+## Current limitations
+
+- Single RC branch; parameters independent of SOC, temperature, current and age.
+- Isothermal; temperature is recorded and checked but not modelled.
+- No OCV hysteresis; capacity and OCV must be known from separate tests.
+- Calibration assumes the record starts relaxed.
+- Standard errors do not include uncertainty of fixed inputs or model-form error.
+- Only a generic CSV adapter; no dataset-specific adapters yet.
+- No state estimation, online updating, degradation, thermal or electrochemical models.
+- Not yet validated on experimental data.
+
+## Roadmap
+
+1. **Experimental validation and adapters**: loaders for public datasets (e.g. NASA,
+   CALCE, Oxford), with licences checked per dataset.
+2. **Richer ECMs**: 2RC, SOC- and temperature-dependent parameter look-up tables, OCV
+   hysteresis, OCV extraction from low-rate and GITT tests.
+3. **State estimation**: EKF/UKF for online SOC; recursive parameter estimation.
+4. **Digital-twin functionality**: sequential ingestion, online recalibration,
+   parameter history, persistent state and serialization, prediction uncertainty.
+5. **Thermal model**: lumped energy balance with irreversible and entropic heat and
+   convection; coupled electrothermal simulation.
+6. **Degradation**: capacity fade and resistance growth, calendar and cycle ageing,
+   RUL with uncertainty.
+7. **Electrochemical models**: PyBaMM integration (SPM, SPMe) and electrochemical
+   parameter estimation.
+8. Documentation site, PyPI release and an interactive dashboard.
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development
+setup, coding standards and the scientific-validation requirements for new models.
+Use only public, appropriately licensed or synthetic data.
+
+## References
+
+- G. L. Plett, *Battery Management Systems, Volume I: Battery Modeling*, Artech House, 2015.
+  Equivalent-circuit modelling and discretization.
+- PyBaMM, Python Battery Mathematical Modelling: <https://pybamm.org>.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
