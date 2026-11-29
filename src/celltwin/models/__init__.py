@@ -13,9 +13,15 @@ from celltwin.models.electrical import (
     TheveninParameters,
 )
 from celltwin.models.ocv import OCVCurve
+from celltwin.models.temperature import (
+    GAS_CONSTANT,
+    TemperatureDependentParameters,
+    TemperatureValues,
+)
 
 __all__ = [
     "CIRCUIT_SYMBOLS",
+    "GAS_CONSTANT",
     "HYSTERESIS_SYMBOLS",
     "CircuitParameters",
     "CircuitValues",
@@ -24,6 +30,8 @@ __all__ = [
     "OperatingLimits",
     "SOCDependentParameters",
     "SimulationResult",
+    "TemperatureDependentParameters",
+    "TemperatureValues",
     "TheveninModel",
     "TheveninParameters",
 ]

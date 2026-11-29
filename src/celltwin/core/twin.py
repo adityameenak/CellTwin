@@ -39,6 +39,7 @@ from celltwin.models.electrical import (
     TheveninParameters,
 )
 from celltwin.models.ocv import OCVCurve, OCVInterpolation
+from celltwin.models.temperature import TemperatureDependentParameters
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
@@ -148,7 +149,7 @@ class DigitalTwin:
 
         self.data: CyclingData | None = None
         self.ocv_curve: OCVCurve | None = None
-        self.parameters: CircuitParameters | None = None
+        self.parameters: CircuitParameters | TemperatureDependentParameters | None = None
         self.fit_result: FitResult | None = None
         self.calibration_history: list[FitResult] = []
         self.evaluations: list[EvaluationResult] = []
@@ -212,21 +213,26 @@ class DigitalTwin:
         r0_ohm: float | None = None,
         r1_ohm: float | None = None,
         c1_farad: float | None = None,
-        parameters: CircuitParameters | None = None,
-    ) -> CircuitParameters:
+        parameters: CircuitParameters | TemperatureDependentParameters | None = None,
+    ) -> CircuitParameters | TemperatureDependentParameters:
         """Set known circuit parameters directly (e.g. from a previous study).
 
         Either give constant values (``r0_ohm``, ``r1_ohm``, ``c1_farad``; the capacity
-        is ``nominal_capacity_ah``) or a complete ``parameters`` object, constant or
-        SOC-dependent.
+        is ``nominal_capacity_ah``) or a complete ``parameters`` object: constant,
+        SOC-dependent or temperature-dependent. Temperature-dependent parameters make
+        :meth:`evaluate` use the dataset's measured temperature.
         """
         scalars = (r0_ohm, r1_ohm, c1_farad)
         if parameters is not None:
             if any(v is not None for v in scalars):
                 raise ParameterError("Give either parameters or r0_ohm/r1_ohm/c1_farad, not both.")
-            if not isinstance(parameters, TheveninParameters | SOCDependentParameters):
+            if not isinstance(
+                parameters,
+                TheveninParameters | SOCDependentParameters | TemperatureDependentParameters,
+            ):
                 raise ParameterError(
-                    "parameters must be TheveninParameters or SOCDependentParameters."
+                    "parameters must be TheveninParameters, SOCDependentParameters or "
+                    "TemperatureDependentParameters."
                 )
             self.parameters = parameters
         else:
@@ -246,7 +252,7 @@ class DigitalTwin:
             raise ModelNotCalibratedError("Set an OCV curve first (set_ocv_curve).")
         return self.ocv_curve
 
-    def _require_parameters(self) -> CircuitParameters:
+    def _require_parameters(self) -> CircuitParameters | TemperatureDependentParameters:
         if self.parameters is None:
             raise ModelNotCalibratedError(
                 "Model parameters are not set; call fit() or set_parameters() first."
@@ -431,11 +437,13 @@ class DigitalTwin:
         initial_polarization_v: float | ArrayLike = 0.0,
         initial_hysteresis: float = 0.0,
         on_limit: LimitAction = "warn",
+        temperature_c: ArrayLike | None = None,
     ) -> SimulationResult:
         """Simulate a current profile [A, positive = discharge] at times ``time`` [s].
 
         ``initial_polarization_v`` is a pair for two RC branches; ``initial_hysteresis``
-        is the hysteresis state in [-1, 1] (ignored without hysteresis).
+        is the hysteresis state in [-1, 1] (ignored without hysteresis);
+        ``temperature_c`` [degC] is required for temperature-dependent parameters.
         """
         return self.model.simulate(
             time,
@@ -444,6 +452,7 @@ class DigitalTwin:
             initial_polarization_v=initial_polarization_v,
             on_limit=on_limit,
             initial_hysteresis=initial_hysteresis,
+            temperature_c=temperature_c,
         )
 
     def evaluate(
@@ -513,12 +522,21 @@ class DigitalTwin:
                     stacklevel=2,
                 )
 
+        temperature_input = None
+        if isinstance(model.parameters, TemperatureDependentParameters):
+            temperature_input = evaluation.temperature_c
+            if temperature_input is None or not np.all(np.isfinite(temperature_input)):
+                raise ParameterError(
+                    "Temperature-dependent parameters need a complete temperature_c column "
+                    "in the evaluation data."
+                )
         simulation = model.simulate(
             evaluation.time_s,
             evaluation.current_a,
             initial_soc,
             on_limit=on_limit,
             initial_hysteresis=initial_hysteresis,
+            temperature_c=temperature_input,
         )
         measured = evaluation.voltage_v[: len(simulation)]
         result = EvaluationResult(
@@ -602,9 +620,11 @@ class DigitalTwin:
                     else ""
                 )
             )
+        elif isinstance(p, TemperatureDependentParameters):
+            lines.append(f"  parameters: {p!r}")
         else:
             lines.append("  parameters: not set")
-        if p is not None and p.has_hysteresis:
+        if isinstance(p, TheveninParameters | SOCDependentParameters) and p.has_hysteresis:
             lines.append(
                 f"  hysteresis: M = {1e3 * p.hysteresis_v:.4g} mV, "  # type: ignore[operator]
                 f"gamma = {p.hysteresis_rate:.4g}"

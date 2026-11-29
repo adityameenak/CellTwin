@@ -24,6 +24,7 @@ from celltwin.models.electrical import (
     TheveninParameters,
 )
 from celltwin.models.ocv import OCVCurve
+from celltwin.models.temperature import TemperatureDependentParameters
 
 __version__ = "0.1.0"
 
@@ -38,6 +39,7 @@ __all__ = [
     "OperatingLimits",
     "SOCDependentParameters",
     "SimulationResult",
+    "TemperatureDependentParameters",
     "TheveninModel",
     "TheveninParameters",
     "__version__",
