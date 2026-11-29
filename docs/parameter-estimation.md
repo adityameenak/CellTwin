@@ -92,6 +92,28 @@ following from the Jacobian and issues `IdentifiabilityWarning`s:
 - Start from a relaxed state, or estimate the initial SOC.
 - Calibrate at one temperature and a limited SOC range if parameters vary strongly.
 
+## SOC-dependent parameters
+
+`fit_thevenin_soc_dependent` (or `DigitalTwin.fit(model="thevenin_soc",
+soc_breakpoints=...)`) estimates R0, R1 and/or C1 at each SOC breakpoint, in log space,
+by the same least-squares method. Capacity, OCV and initial SOC are inputs. By default
+a constant-parameter fit on the same data provides the starting table.
+
+- **Excitation per breakpoint.** A breakpoint is informed only by data whose SOC lies
+  in its neighbouring intervals. Place breakpoints so that each interval contains
+  current steps and relaxations (e.g. one HPPC pulse set). Unexcited breakpoints show
+  up as rank-deficiency or negligible-sensitivity warnings.
+- **Smoothness penalty.** `smoothing_v` (in volts) adds
+  \(s^2 \sum_j (\ln p_{j-1} - 2\ln p_j + \ln p_{j+1})^2\) to the *mean* squared voltage
+  residual, independent of record length. A unit second difference of ln(parameter)
+  therefore costs as much as \(s\) of RMS voltage error. Diagnostics use the data
+  residuals only.
+- **Overfitting risk.** More parameters always fit the calibration data better. With a
+  single RC branch and no hysteresis, R1/C1 tables can absorb unmodelled slow dynamics
+  and lose predictive accuracy. Choose the parameterization and the smoothing on
+  tuning data that are separate from the data used to report accuracy. The LG HG2
+  example does this: it selects on four drive cycles and reports on seven others.
+
 ## Calibration vs validation
 
 `FitResult.metrics` measure **goodness of fit** on the calibration data. Predictive

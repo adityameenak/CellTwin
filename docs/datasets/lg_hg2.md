@@ -141,7 +141,51 @@ fractionally above 1, where the OCV is undefined and is not extrapolated.
 - After each cycle the model relaxes 50–60 mV above the measured voltage (US06).
   Hysteresis and slow diffusion are missing from the model.
 
-Model improvements these results point to: SOC-dependent parameters, a second RC
-branch for slow diffusion, a hysteresis state, and (for aggressive profiles)
-current-dependent resistance. Repeating the analysis at other temperatures will show
-how strongly the parameters depend on temperature.
+### SOC-dependent parameters
+
+Four candidate SOC-dependent models (breakpoints at SOC 0, 0.05, 0.1, 0.2, …, 1.0)
+were fitted on the HPPC test, warm-started from the constant fit. The candidate with
+the lowest median RMSE on four **tuning** cycles (Mixed1–4) was selected and then
+evaluated on the seven remaining **test** cycles.
+
+| Candidate | HPPC RMSE | Identifiability warnings | Tuning median RMSE | above SOC 0.2 | below SOC 0.2 |
+|---|---|---|---|---|---|
+| Constant (baseline) | 25.0 mV | 2 | 34.0 mV | 20.4 mV | 65.5 mV |
+| **R0 table** (selected) | 23.7 mV | 12 | **32.8 mV** | 19.0 mV | 64.0 mV |
+| R0/R1/C1 tables | 15.8 mV | 29 | 47.2 mV | 20.2 mV | 94.7 mV |
+| R0/R1/C1 tables, smoothing 3 mV | 16.2 mV | 32 | 38.7 mV | 16.4 mV | 80.3 mV |
+| R0/R1/C1 tables, smoothing 10 mV | 16.9 mV | 32 | 39.5 mV | 20.1 mV | 78.2 mV |
+
+Test cycles (not used for selection):
+
+| Cycle | Constant RMSE | R0 table RMSE |
+|---|---|---|
+| UDDS | 25.8 mV | 25.1 mV |
+| LA92 | 27.3 mV | 26.3 mV |
+| US06 | 42.3 mV | 40.4 mV |
+| Mixed5 | 35.9 mV | 35.2 mV |
+| Mixed6 | 34.0 mV | 32.7 mV |
+| Mixed7 | 35.6 mV | 34.3 mV |
+| Mixed8 | 33.1 mV | 31.8 mV |
+| **Median** | **34.0 mV** | **32.7 mV** |
+
+Test medians above / below SOC 0.2: 19.1 / 71.7 mV (constant) and 17.6 / 69.8 mV
+(R0 table).
+
+The fitted R0 is 20.4–21.4 mΩ between 30 % and 90 % SOC. It rises to 22.8 mΩ at 20 %,
+26.5 mΩ at 10 % and 35.8 mΩ at 0 %, and is 23.1 mΩ at full charge. Tabulating R1 and C1
+as well fits the HPPC test much better, but the time constant swings between 5 and
+281 s across neighbouring breakpoints. Those parameters are absorbing slow diffusion
+and hysteresis that a single RC branch cannot represent, so prediction gets worse,
+especially below 20 % SOC and on US06. Smoothing reduces but does not remove the
+problem.
+
+![SOC-dependent parameters](../images/lg_hg2_soc_parameters.png)
+
+![Constant vs SOC-dependent](../images/lg_hg2_soc_comparison.png)
+
+Model improvements these results point to: a second RC branch for slow diffusion, a
+hysteresis state, and (for aggressive profiles) current-dependent resistance. Once the
+model structure captures those effects, SOC-dependent R1/C1 tables become
+meaningful. Repeating the analysis at other temperatures will show how strongly the
+parameters depend on temperature.

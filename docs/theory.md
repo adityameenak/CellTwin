@@ -72,6 +72,23 @@ Choose `"zoh"` for piecewise-constant applied current logged at step starts (pul
 tests, most cycler programs). Choose `"linear"` for smoothly varying, densely sampled
 current (e.g. drive-cycle power profiles).
 
+## SOC-dependent parameters
+
+`SOCDependentParameters` tabulates R0, R1 and C1 at SOC breakpoints. Values between
+breakpoints are interpolated linearly, and the end values are held outside the grid.
+SOC does not depend on the polarization state, so the SOC trajectory is computed
+first. Each sampling interval then uses R1 and C1 at its **midpoint SOC**, and the
+exact RC update above is applied with those values:
+
+\[
+V_{p,k+1} = a_k V_{p,k} + R_1(\bar s_k)\,(1 - a_k)\,I_k,\qquad
+a_k = e^{-\Delta t_k / (R_1(\bar s_k) C_1(\bar s_k))},\qquad
+\bar s_k = \tfrac12(\mathrm{SOC}_k + \mathrm{SOC}_{k+1})
+\]
+
+This is second-order accurate in the SOC change per step (verified by a convergence
+test) and remains unconditionally stable. R0 is evaluated at each sample's SOC.
+
 ## Operating limits
 
 `OperatingLimits` defines voltage and SOC windows. When a simulation leaves the window,
@@ -85,7 +102,7 @@ curve is never extrapolated.
 | Assumption | Consequence | Planned extension |
 |---|---|---|
 | Isothermal; parameters independent of temperature | Parameters valid only near the calibration temperature (CellTwin warns on > 5 °C mismatch) | Lumped thermal model, temperature-dependent parameters |
-| Parameters independent of SOC and current | Errors grow at SOC extremes and high rates where kinetics are nonlinear | SOC/temperature look-up tables |
+| Parameters independent of current (and of SOC unless tabulated) | Errors grow at SOC extremes and high rates where kinetics are nonlinear | SOC tables available; temperature and current dependence planned |
 | Single RC branch | Long diffusion tails (minutes to hours) are approximated poorly | 2RC / fractional elements |
 | No hysteresis | Systematic charge/discharge OCV offset (significant for LFP and silicon anodes) | Hysteresis state |
 | Fixed capacity, Coulombic efficiency 1 | No ageing within a simulation | Degradation models |

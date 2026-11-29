@@ -40,6 +40,7 @@ Reference files are in `datasets/synthetic/` (see the README there).
 | Identifiability | Coarse constant-current data trigger correlation, sensitivity and sampling warnings; zero current gives rank deficiency; estimates on bounds are flagged |
 | Data | Unit conversion, column mapping, sign flip, datetime parsing, missing/duplicate/non-monotonic detection, no filling or dropping |
 | Workflow | Full CSV-based calibration and validation; warnings on calibration-data reuse and temperature mismatch |
+| SOC-dependent parameters | Table validation and interpolation; constant tables reproduce constant parameters to 1e-14 V; local relaxation and ohmic step at different SOC; second-order convergence of the midpoint scheme; exact recovery of 30 table values from noise-free data; noisy recovery; smoothing reduces roughness; unexcited breakpoints flagged |
 | McMaster adapter and pseudo-OCV | `meas` struct parsing, file-name parsing, sign conversion, repeated-timestamp policy, symmetric-overpotential OCV recovery; real-file checks when data are present |
 | NASA adapter | Struct-array parsing, date vectors, sign conversion, NASA capacity convention, complex EIS fits, missing values, malformed files (synthetic format fixture); real-file regression tests when data are present |
 
@@ -90,6 +91,15 @@ pulses and drive cycles sampled at 0.1 s. At 25 °C:
   and 18.3 / 22.3 / 14.7 / 66.2 mV in the 0.8–1 / 0.5–0.8 / 0.2–0.5 / 0–0.2 SOC bands.
   US06 is worst (42.3 mV).
 
-The residual structure points to SOC-dependent parameters, a second RC branch, OCV
-hysteresis and current-dependent resistance as the next model improvements. One cell
-at one temperature has been validated so far.
+**SOC-dependent parameters**, selected on four tuning cycles and reported on seven
+test cycles:
+
+- The selected R0(SOC) table lowers the test median RMSE from 34.0 to 32.7 mV (above
+  20 % SOC: 19.1 to 17.6 mV; below: 71.7 to 69.8 mV; US06: 42.3 to 40.4 mV) and
+  improves all seven test cycles.
+- Full R0/R1/C1 tables overfit: calibration error falls to 15.8 mV, but tuning-cycle
+  error rises to 38.7–47.2 mV, and the time constant oscillates between 5 and 281 s
+  across breakpoints.
+
+The remaining error points to a second RC branch, OCV hysteresis and
+current-dependent resistance. One cell at one temperature has been validated so far.

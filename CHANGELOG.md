@@ -8,6 +8,25 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- `SOCDependentParameters`: R0, R1 and C1 as look-up tables over SOC. Linear
+  interpolation, end values held.
+  - `TheveninModel` simulates them with midpoint-SOC evaluation of the exact RC update
+    (second-order accurate, unconditionally stable).
+- `fit_thevenin_soc_dependent` and `DigitalTwin.fit(model="thevenin_soc")`: estimate the
+  tables by bounded least squares.
+  - Warm start from a constant fit.
+  - Optional smoothness penalty, scaled as an RMS-voltage weight.
+  - Per-breakpoint identifiability diagnostics.
+- LG HG2 example: SOC-dependent candidates selected on tuning cycles and reported on
+  separate test cycles.
+  - R0(SOC) lowers the test median RMSE from 34.0 to 32.7 mV and improves all seven
+    test cycles.
+  - Full R0/R1/C1 tables overfit and are not selected.
+- `FitResult.notes`; `DigitalTwin.set_parameters(parameters=...)`.
+
+### Changed
+
+- Correlation warnings are capped at ten, with a count of the rest.
 - `celltwin.data.adapters.mcmaster`: adapter for McMaster University cell-test exports.
   - Verified on the LG 18650HG2 dataset (CC BY 4.0).
   - Charge-positive current is converted on import.
