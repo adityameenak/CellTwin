@@ -48,10 +48,22 @@ Use ``"zoh"`` when the current is applied as piecewise-constant steps whose new 
 is logged at the step start (typical of pulse tests); use ``"linear"`` for smoothly
 varying, densely sampled current.
 
+SOC-dependent parameters
+------------------------
+With :class:`SOCDependentParameters`, R0, R1 and C1 are look-up tables over SOC,
+interpolated linearly between breakpoints and held at the end values outside them.
+Because SOC does not depend on the polarization state, the SOC trajectory is computed
+first. Each sampling interval then uses R1 and C1 evaluated at the interval's midpoint
+SOC, and the exact RC update above is applied with those values. This is
+second-order accurate in the SOC change per step, which is tiny for any realistic
+sampling, and it keeps unconditional stability. R0 is evaluated at each sample's SOC.
+
 Physical assumptions
 --------------------
 * Isothermal: parameters do not depend on temperature.
-* Parameters are constant: no dependence on SOC, current magnitude or direction, or age.
+* Parameters are constant (:class:`TheveninParameters`) or depend on SOC only
+  (:class:`SOCDependentParameters`); no dependence on current magnitude or direction,
+  or age.
 * Linear RC dynamics: a single time constant represents charge-transfer and
   double-layer effects; slow diffusion is only approximated.
 * No hysteresis: the same OCV curve applies to charge and discharge.
@@ -62,7 +74,7 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import asdict, dataclass, fields, replace
-from typing import Literal
+from typing import Any, Literal, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -80,6 +92,14 @@ PARAMETER_ATTRIBUTES: dict[str, str] = {"R0": "r0_ohm", "R1": "r1_ohm", "C1": "c
 """Map from conventional symbols to :class:`TheveninParameters` attribute names."""
 
 PARAMETER_UNITS: dict[str, str] = {"R0": "Ohm", "R1": "Ohm", "C1": "F", "SOC0": "-"}
+
+
+class CircuitValues(NamedTuple):
+    """Circuit element values evaluated at one or more SOC values."""
+
+    r0_ohm: NDArray[np.float64]
+    r1_ohm: NDArray[np.float64]
+    c1_farad: NDArray[np.float64]
 
 
 @dataclass(frozen=True)
@@ -144,6 +164,154 @@ class TheveninParameters:
             raise ParameterError(
                 f"Unknown parameter {symbol!r}; expected one of {list(PARAMETER_ATTRIBUTES)}."
             ) from None
+
+    def at_soc(self, soc: ArrayLike) -> CircuitValues:
+        """Element values at the given SOC (constant, broadcast to the shape of ``soc``)."""
+        shape = np.shape(soc)
+        return CircuitValues(
+            np.full(shape, self.r0_ohm), np.full(shape, self.r1_ohm), np.full(shape, self.c1_farad)
+        )
+
+
+def _readonly(values: ArrayLike, name: str) -> NDArray[np.float64]:
+    array = np.array(values, dtype=float)
+    if array.ndim != 1:
+        raise ParameterError(f"{name} must be one-dimensional.")
+    array.setflags(write=False)
+    return array
+
+
+@dataclass(frozen=True, eq=False)
+class SOCDependentParameters:
+    """Thevenin parameters tabulated over state of charge.
+
+    R0, R1 and C1 are given at common SOC breakpoints and interpolated linearly in
+    between. Outside the breakpoint range the end values are held constant; choose
+    breakpoints that span the SOC range of interest.
+
+    Attributes
+    ----------
+    soc_breakpoints
+        Strictly increasing SOC values in [0, 1] (at least two).
+    r0_ohm, r1_ohm, c1_farad
+        Values at each breakpoint [Ohm, Ohm, F]; positive and finite. See
+        :class:`TheveninParameters` for their physical meaning.
+    capacity_ah
+        Usable capacity Q [Ah].
+    """
+
+    soc_breakpoints: NDArray[np.float64]
+    r0_ohm: NDArray[np.float64]
+    r1_ohm: NDArray[np.float64]
+    c1_farad: NDArray[np.float64]
+    capacity_ah: float
+
+    def __post_init__(self) -> None:
+        soc = _readonly(self.soc_breakpoints, "soc_breakpoints")
+        if soc.size < 2:
+            raise ParameterError("At least two SOC breakpoints are required.")
+        if not np.all(np.isfinite(soc)) or soc.min() < 0.0 or soc.max() > 1.0:
+            raise ParameterError("SOC breakpoints must be finite and lie in [0, 1].")
+        if np.any(np.diff(soc) <= 0.0):
+            raise ParameterError("SOC breakpoints must be strictly increasing.")
+        object.__setattr__(self, "soc_breakpoints", soc)
+        for name in ("r0_ohm", "r1_ohm", "c1_farad"):
+            values = _readonly(getattr(self, name), name)
+            if values.shape != soc.shape:
+                raise ParameterError(
+                    f"{name} has {values.size} values for {soc.size} SOC breakpoints."
+                )
+            if not np.all(np.isfinite(values)) or np.any(values <= 0.0):
+                raise ParameterError(f"{name} values must be positive and finite.")
+            object.__setattr__(self, name, values)
+        capacity = float(self.capacity_ah)
+        if not np.isfinite(capacity) or capacity <= 0.0:
+            raise ParameterError("capacity_ah must be positive and finite.")
+        object.__setattr__(self, "capacity_ah", capacity)
+
+    @classmethod
+    def from_constant(
+        cls, parameters: TheveninParameters, soc_breakpoints: ArrayLike
+    ) -> SOCDependentParameters:
+        """Table with the same constant values at every breakpoint."""
+        soc = np.asarray(soc_breakpoints, dtype=float)
+        return cls(
+            soc_breakpoints=soc,
+            r0_ohm=np.full(soc.shape, parameters.r0_ohm),
+            r1_ohm=np.full(soc.shape, parameters.r1_ohm),
+            c1_farad=np.full(soc.shape, parameters.c1_farad),
+            capacity_ah=parameters.capacity_ah,
+        )
+
+    def resampled(self, soc_breakpoints: ArrayLike) -> SOCDependentParameters:
+        """Table interpolated onto new breakpoints."""
+        soc = np.asarray(soc_breakpoints, dtype=float)
+        values = self.at_soc(soc)
+        return SOCDependentParameters(soc, *values, capacity_ah=self.capacity_ah)
+
+    @property
+    def tau1_s(self) -> NDArray[np.float64]:
+        """RC time constant ``R1 * C1`` at each breakpoint [s]."""
+        return self.r1_ohm * self.c1_farad
+
+    def at_soc(self, soc: ArrayLike) -> CircuitValues:
+        """Element values at the given SOC (linear interpolation, end values held)."""
+        s = np.asarray(soc, dtype=float)
+        return CircuitValues(
+            np.interp(s, self.soc_breakpoints, self.r0_ohm),
+            np.interp(s, self.soc_breakpoints, self.r1_ohm),
+            np.interp(s, self.soc_breakpoints, self.c1_farad),
+        )
+
+    def get(self, symbol: str) -> NDArray[np.float64]:
+        """Breakpoint values of ``"R0"``, ``"R1"`` or ``"C1"``."""
+        try:
+            return np.array(getattr(self, PARAMETER_ATTRIBUTES[symbol]))
+        except KeyError:
+            raise ParameterError(
+                f"Unknown parameter {symbol!r}; expected one of {list(PARAMETER_ATTRIBUTES)}."
+            ) from None
+
+    def with_values(self, **changes: ArrayLike) -> SOCDependentParameters:
+        """Return a copy with some attributes replaced (validation re-applied)."""
+        return replace(self, **changes)
+
+    def table(self) -> pd.DataFrame:
+        """Breakpoint table with columns soc, r0_ohm, r1_ohm, c1_farad, tau1_s."""
+        return pd.DataFrame(
+            {
+                "soc": self.soc_breakpoints,
+                "r0_ohm": self.r0_ohm,
+                "r1_ohm": self.r1_ohm,
+                "c1_farad": self.c1_farad,
+                "tau1_s": self.tau1_s,
+            }
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Plain dictionary with lists (JSON-serializable)."""
+        return {
+            "soc_breakpoints": self.soc_breakpoints.tolist(),
+            "r0_ohm": self.r0_ohm.tolist(),
+            "r1_ohm": self.r1_ohm.tolist(),
+            "c1_farad": self.c1_farad.tolist(),
+            "capacity_ah": self.capacity_ah,
+        }
+
+    @classmethod
+    def from_dict(cls, values: dict[str, Any]) -> SOCDependentParameters:
+        """Build from a dictionary produced by :meth:`to_dict`."""
+        return cls(
+            soc_breakpoints=np.asarray(values["soc_breakpoints"]),
+            r0_ohm=np.asarray(values["r0_ohm"]),
+            r1_ohm=np.asarray(values["r1_ohm"]),
+            c1_farad=np.asarray(values["c1_farad"]),
+            capacity_ah=values["capacity_ah"],
+        )
+
+
+CircuitParameters = TheveninParameters | SOCDependentParameters
+"""Either constant or SOC-dependent Thevenin parameters."""
 
 
 @dataclass(frozen=True)
@@ -224,7 +392,7 @@ class SimulationResult:
     polarization_voltage_v: NDArray[np.float64]
     ocv_v: NDArray[np.float64]
     terminal_voltage_v: NDArray[np.float64]
-    parameters: TheveninParameters
+    parameters: CircuitParameters
     limit_event: LimitEvent | None = None
     truncated: bool = False
 
@@ -272,14 +440,16 @@ def integrate_soc_change(
 def integrate_polarization(
     time_s: NDArray[np.float64],
     current_a: NDArray[np.float64],
-    r1_ohm: float,
-    c1_farad: float,
+    r1_ohm: float | NDArray[np.float64],
+    c1_farad: float | NDArray[np.float64],
     initial_polarization_v: float = 0.0,
     interpolation: CurrentInterpolation = "zoh",
 ) -> NDArray[np.float64]:
     """Exact discrete-time solution of ``dVp/dt = -Vp/(R1 C1) + I/C1``.
 
-    Inputs are assumed validated (finite, strictly increasing time).
+    ``r1_ohm`` and ``c1_farad`` are scalars, or arrays with one value per sampling
+    interval (length ``n - 1``) held constant over that interval. Inputs are assumed
+    validated (finite, strictly increasing time).
     """
     _check_interpolation(interpolation)
     x = np.diff(time_s) / (r1_ohm * c1_farad)
@@ -309,7 +479,8 @@ class TheveninModel:
     Parameters
     ----------
     parameters
-        Circuit parameters and capacity.
+        Circuit parameters and capacity: constant (:class:`TheveninParameters`) or
+        tabulated over SOC (:class:`SOCDependentParameters`).
     ocv_curve
         Open-circuit voltage as a function of SOC.
     limits
@@ -333,13 +504,15 @@ class TheveninModel:
 
     def __init__(
         self,
-        parameters: TheveninParameters,
+        parameters: CircuitParameters,
         ocv_curve: OCVCurve,
         limits: OperatingLimits | None = None,
         current_interpolation: CurrentInterpolation = "zoh",
     ) -> None:
-        if not isinstance(parameters, TheveninParameters):
-            raise ParameterError("parameters must be a TheveninParameters instance.")
+        if not isinstance(parameters, TheveninParameters | SOCDependentParameters):
+            raise ParameterError(
+                "parameters must be TheveninParameters or SOCDependentParameters."
+            )
         if not isinstance(ocv_curve, OCVCurve):
             raise ParameterError("ocv_curve must be an OCVCurve instance.")
         _check_interpolation(current_interpolation)
@@ -397,11 +570,19 @@ class TheveninModel:
         soc = initial_soc + integrate_soc_change(
             time, current, p.capacity_ah, self.current_interpolation
         )
+        if isinstance(p, TheveninParameters):
+            r0: float | NDArray[np.float64] = p.r0_ohm
+            r1: float | NDArray[np.float64] = p.r1_ohm
+            c1: float | NDArray[np.float64] = p.c1_farad
+        else:
+            r0 = p.at_soc(soc).r0_ohm
+            interval = p.at_soc(0.5 * (soc[:-1] + soc[1:]))
+            r1, c1 = interval.r1_ohm, interval.c1_farad
         polarization = integrate_polarization(
-            time, current, p.r1_ohm, p.c1_farad, initial_polarization_v, self.current_interpolation
+            time, current, r1, c1, initial_polarization_v, self.current_interpolation
         )
         ocv = self.ocv_curve.evaluate_or_nan(soc)
-        terminal = ocv - current * p.r0_ohm - polarization
+        terminal = ocv - current * r0 - polarization
 
         event = self._first_limit_event(time, soc, terminal)
         truncated = False

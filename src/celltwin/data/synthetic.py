@@ -41,7 +41,12 @@ import numpy as np
 from numpy.typing import NDArray
 
 from celltwin.data.dataset import CyclingData
-from celltwin.models.electrical import OperatingLimits, TheveninModel, TheveninParameters
+from celltwin.models.electrical import (
+    CircuitParameters,
+    OperatingLimits,
+    TheveninModel,
+    TheveninParameters,
+)
 from celltwin.models.ocv import OCVCurve
 from celltwin.utils.units import SECONDS_PER_HOUR
 
@@ -209,7 +214,7 @@ def sample_segments(
 # ---------------------------------------------------------------------- datasets
 def _metadata(
     name: str,
-    parameters: TheveninParameters,
+    parameters: CircuitParameters,
     ocv_curve: OCVCurve,
     initial_soc: float,
     voltage_noise_std_v: float,
@@ -226,10 +231,12 @@ def _metadata(
         "description": description,
         "generator": "celltwin.data.synthetic",
         "celltwin_version": __version__,
-        "model": "thevenin_1rc",
+        "model": "thevenin_1rc"
+        if isinstance(parameters, TheveninParameters)
+        else "thevenin_1rc_soc_dependent",
         "current_interpolation": "zoh",
         "true_parameters": parameters.to_dict(),
-        "true_tau1_s": parameters.tau1_s,
+        "true_tau1_s": np.asarray(parameters.tau1_s).tolist(),
         "initial_soc": initial_soc,
         "initial_polarization_v": 0.0,
         "ocv_curve": ocv_curve.name,
@@ -245,7 +252,7 @@ def generate_synthetic_dataset(
     *,
     name: str = "synthetic",
     description: str = "",
-    parameters: TheveninParameters = REFERENCE_PARAMETERS,
+    parameters: CircuitParameters = REFERENCE_PARAMETERS,
     ocv_curve: OCVCurve | None = None,
     initial_soc: float = 1.0,
     voltage_noise_std_v: float = 1e-3,

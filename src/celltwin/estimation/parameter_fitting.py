@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
 import numpy as np
@@ -59,6 +59,7 @@ from celltwin.exceptions import (
 )
 from celltwin.models.electrical import (
     PARAMETER_UNITS,
+    CircuitParameters,
     CurrentInterpolation,
     SimulationResult,
     TheveninModel,
@@ -90,6 +91,7 @@ _LOG_PARAMETERS = frozenset({"R0", "R1", "C1"})
 _ATTRIBUTE = {"R0": "r0_ohm", "R1": "r1_ohm", "C1": "c1_farad"}
 
 CORRELATION_WARNING_THRESHOLD = 0.95
+MAX_CORRELATION_MESSAGES = 10
 RELATIVE_ERROR_WARNING_THRESHOLD = 0.5
 CONDITION_WARNING_THRESHOLD = 1e4
 
@@ -152,7 +154,7 @@ class IdentifiabilityDiagnostics:
 
 @dataclass
 class FitResult:
-    """Outcome of :func:`fit_thevenin`.
+    """Outcome of :func:`fit_thevenin` or :func:`fit_thevenin_soc_dependent`.
 
     Attributes
     ----------
@@ -163,7 +165,8 @@ class FitResult:
     initial_soc_source
         ``"fitted"`` or the provenance supplied by the caller (e.g. ``"user"``).
     estimates
-        Per-parameter estimates for the fitted parameters.
+        Per-parameter estimates for the fitted parameters. SOC-dependent fits name
+        breakpoint values ``"R0@0.50"`` (symbol at SOC 0.50).
     fixed_parameters
         Values held fixed during the fit.
     metrics
@@ -179,9 +182,12 @@ class FitResult:
         Optimizer convergence information from :func:`scipy.optimize.least_squares`.
     current_interpolation
         Discretization used.
+    notes
+        Additional information about how the fit was set up (initialization,
+        regularization).
     """
 
-    parameters: TheveninParameters
+    parameters: CircuitParameters
     initial_soc: float
     initial_soc_source: str
     estimates: dict[str, ParameterEstimate]
@@ -196,6 +202,7 @@ class FitResult:
     n_function_evaluations: int
     optimality: float
     current_interpolation: str
+    notes: list[str] = field(default_factory=list)
 
     @property
     def fitted_parameters(self) -> tuple[str, ...]:
@@ -209,34 +216,47 @@ class FitResult:
 
     def summary(self) -> str:
         """Formatted report of estimates, uncertainty and diagnostics."""
+        tabulated = np.ndim(self.parameters.tau1_s) > 0
+        kind = (
+            f"with SOC-dependent parameters ({np.size(self.parameters.tau1_s)} breakpoints)"
+            if tabulated
+            else "with constant parameters"
+        )
         lines = [
-            f"Thevenin (1RC) fit, '{self.current_interpolation}' current interpolation",
+            f"Thevenin (1RC) fit {kind}, '{self.current_interpolation}' current interpolation",
             f"  converged: {self.success} (status {self.status}: {self.message})",
             f"  function evaluations: {self.n_function_evaluations}, "
             f"first-order optimality: {self.optimality:.3g}",
             "",
-            f"  {'parameter':<12}{'estimate':>14}{'std. error':>13}{'rel. SE':>10}  bounds",
+            f"  {'parameter':<16}{'estimate':>14}{'std. error':>13}{'rel. SE':>10}  bounds",
         ]
         for est in self.estimates.values():
             label = f"{est.name} [{est.unit}]"
             flag = "  AT BOUND" if est.at_bound else ""
             lines.append(
-                f"  {label:<12}{est.value:>14.6g}{est.standard_error:>13.3g}"
+                f"  {label:<16}{est.value:>14.6g}{est.standard_error:>13.3g}"
                 f"{est.relative_standard_error:>10.2%}  [{est.lower_bound:.3g}, "
                 f"{est.upper_bound:.3g}]{flag}"
             )
         for name, value in self.fixed_parameters.items():
-            label = f"{name} [{PARAMETER_UNITS[name]}]"
-            lines.append(f"  {label:<12}{value:>14.6g}{'(fixed)':>13}")
+            label = f"{name} [{PARAMETER_UNITS[parameter_symbol(name)]}]"
+            lines.append(f"  {label:<16}{value:>14.6g}{'(fixed)':>13}")
+        tau = np.asarray(self.parameters.tau1_s)
+        tau_text = (
+            f"tau1 = R1*C1 = {float(tau):.4g} s"
+            if tau.ndim == 0
+            else f"tau1 = R1*C1 ranges {tau.min():.4g}-{tau.max():.4g} s over the SOC breakpoints"
+        )
         lines += [
             "",
-            f"  tau1 = R1*C1 = {self.parameters.tau1_s:.4g} s",
+            f"  {tau_text}",
             f"  initial SOC = {self.initial_soc:.4f} ({self.initial_soc_source})",
             f"  calibration residuals: {self.metrics}",
             f"  Jacobian rank {self.diagnostics.jacobian_rank}/"
             f"{len(self.diagnostics.parameter_names)}, condition number "
             f"{self.diagnostics.condition_number:.3g}",
         ]
+        lines += [f"  note: {text}" for text in self.notes]
         if self.diagnostics.warnings:
             lines.append("  identifiability warnings:")
             lines += [f"    - {text}" for text in self.diagnostics.warnings]
@@ -245,6 +265,11 @@ class FitResult:
             "assess prediction on separate validation data."
         )
         return "\n".join(lines)
+
+
+def parameter_symbol(name: str) -> str:
+    """Base symbol of a parameter name (``"R0@0.50"`` -> ``"R0"``)."""
+    return name.split("@", 1)[0]
 
 
 def soc_from_rest_voltage(
@@ -544,6 +569,8 @@ def fit_thevenin(
         initial=guess,
         bounds=all_bounds,
         time=time,
+        log_names=frozenset(n for n in names if n in _LOG_PARAMETERS),
+        tau_s=final["R1"] * final["C1"] if ("R1" in names or "C1" in names) else None,
     )
     for text in diagnostics.warnings:
         warnings.warn(text, IdentifiabilityWarning, stacklevel=2)
@@ -586,7 +613,15 @@ def _diagnose(
     initial: Mapping[str, float],
     bounds: Mapping[str, tuple[float, float]],
     time: NDArray[np.float64],
+    log_names: frozenset[str],
+    tau_s: float | NDArray[np.float64] | None,
 ) -> tuple[dict[str, ParameterEstimate], IdentifiabilityDiagnostics]:
+    """Uncertainty and identifiability from the data-residual Jacobian.
+
+    ``values``, ``initial`` and ``bounds`` are keyed by parameter name; ``log_names``
+    lists names optimized as logarithms; ``tau_s`` is the RC time constant(s) to check
+    against the sampling interval and record length (None to skip).
+    """
     n_samples, n_params = jacobian.shape
     dof = n_samples - n_params
     sigma2 = float(residual @ residual) / dof
@@ -630,26 +665,36 @@ def _diagnose(
             f"Sensitivities are nearly collinear (condition number {condition:.3g}); "
             "estimates are strongly coupled."
         )
-    for i in range(n_params):
-        for j in range(i + 1, n_params):
-            rho = correlation[i, j]
-            if np.isfinite(rho) and abs(rho) > CORRELATION_WARNING_THRESHOLD:
-                messages.append(
-                    f"{names[i]} and {names[j]} are strongly correlated (rho = {rho:+.3f}); "
-                    "the data do not separate their effects."
-                )
+    strong = [
+        (i, j, correlation[i, j])
+        for i in range(n_params)
+        for j in range(i + 1, n_params)
+        if np.isfinite(correlation[i, j])
+        and abs(correlation[i, j]) > CORRELATION_WARNING_THRESHOLD
+    ]
+    strong.sort(key=lambda item: -abs(item[2]))
+    for i, j, rho in strong[:MAX_CORRELATION_MESSAGES]:
+        messages.append(
+            f"{names[i]} and {names[j]} are strongly correlated (rho = {rho:+.3f}); "
+            "the data do not separate their effects."
+        )
+    if len(strong) > MAX_CORRELATION_MESSAGES:
+        messages.append(
+            f"... and {len(strong) - MAX_CORRELATION_MESSAGES} more parameter pair(s) with "
+            f"|rho| > {CORRELATION_WARNING_THRESHOLD} (see diagnostics.correlation)."
+        )
 
     estimates: dict[str, ParameterEstimate] = {}
     for k, name in enumerate(names):
         value = values[name]
-        std_error = value * std_x[k] if name in _LOG_PARAMETERS else std_x[k]
+        std_error = value * std_x[k] if name in log_names else std_x[k]
         span = upper[k] - lower[k]
         at_lower = x[k] - lower[k] <= 1e-6 * span
         at_upper = upper[k] - x[k] <= 1e-6 * span
         estimate = ParameterEstimate(
             name=name,
             value=value,
-            unit=PARAMETER_UNITS[name],
+            unit=PARAMETER_UNITS[parameter_symbol(name)],
             standard_error=float(std_error),
             initial_value=float(initial[name]),
             lower_bound=float(bounds[name][0]),
@@ -672,7 +717,7 @@ def _diagnose(
         rel = estimate.relative_standard_error
         if np.isfinite(rel) and rel > RELATIVE_ERROR_WARNING_THRESHOLD:
             messages.append(f"{name} is poorly constrained (relative standard error {rel:.0%}).")
-        if name in _LOG_PARAMETERS:
+        if name in log_names:
             effect = np.log(1.1) * rms_sensitivity[k]
             if effect < max(0.1 * rmse, 1e-6):
                 messages.append(
@@ -680,19 +725,19 @@ def _diagnose(
                     f"{1e3 * effect:.3g} mV RMS; the data carry little information about it."
                 )
 
-    if "R1" in names or "C1" in names:
-        tau = values["R1"] * values["C1"]
+    if tau_s is not None:
+        tau = np.atleast_1d(np.asarray(tau_s, dtype=float))
         median_step = float(np.median(np.diff(time)))
-        if tau < median_step:
+        if tau.min() < median_step:
             messages.append(
-                f"tau1 = {tau:.3g} s is shorter than the median sampling interval "
+                f"tau1 = {tau.min():.3g} s is shorter than the median sampling interval "
                 f"({median_step:.3g} s); the RC transient is not resolved and R1/C1 may be "
                 "confounded with R0."
             )
-        if tau > 0.5 * (time[-1] - time[0]):
+        if tau.max() > 0.5 * (time[-1] - time[0]):
             messages.append(
-                f"tau1 = {tau:.3g} s exceeds half the record length; the RC relaxation is not "
-                "fully observed."
+                f"tau1 = {tau.max():.3g} s exceeds half the record length; the RC relaxation "
+                "is not fully observed."
             )
 
     diagnostics = IdentifiabilityDiagnostics(

@@ -183,8 +183,8 @@ Further detail: [`docs/theory.md`](docs/theory.md),
 | Data | CSV/DataFrame import, configurable column mapping, unit conversion (time, current, voltage, capacity, temperature, absolute timestamps), sign-convention conversion, validation report (missing values, duplicates, non-monotonic time, gaps, implausible ranges), standardized `CyclingData` representation |
 | Dataset adapters | LG 18650HG2 / McMaster format (`.mat`): C/20, HPPC and drive-cycle tests as `CyclingData`, with documented handling of repeated timestamps ([docs](docs/datasets/lg_hg2.md)). NASA PCoE Li-ion Battery Data Set (`.mat`): charge/discharge operations as `CyclingData`, capacity and EIS (Re, Rct) summaries. Raw data are downloaded by the user, never redistributed ([docs](docs/datasets/nasa.md)) |
 | Preprocessing | Charge/discharge/rest identification, step labelling, Coulomb counting (trapezoid / zero-order hold), charge and discharge throughput, capacity to a voltage cut-off, per-cycle capacity, energy, Coulombic and energy efficiency |
-| Models | First-order Thevenin ECM with user-supplied OCV-SOC curve (PCHIP or linear), exact solver for irregular sampling, voltage/SOC operating limits with warn/stop/raise behaviour |
-| Estimation | Pseudo-OCV extraction from low-rate (C/20) discharge/charge tests. R0, R1, C1 and initial SOC by bounded least squares; standard errors, correlations, identifiability warnings; RMSE, MAE, max error, bias |
+| Models | First-order Thevenin ECM with constant or SOC-dependent (look-up table) R0, R1, C1 and a user-supplied OCV-SOC curve (PCHIP or linear), exact solver for irregular sampling, voltage/SOC operating limits with warn/stop/raise behaviour |
+| Estimation | Pseudo-OCV extraction from low-rate (C/20) discharge/charge tests. R0, R1, C1 and initial SOC by bounded least squares; SOC-dependent parameter tables with optional smoothness penalty; standard errors, correlations, identifiability warnings; RMSE, MAE, max error, bias |
 | Validation | Separate evaluation datasets with automatic detection of calibration-data reuse and temperature mismatch |
 | Visualization | Voltage/current/temperature vs time, SOC, model states, measured vs simulated voltage with residuals, residual histograms, capacity vs cycle, OCV vs SOC |
 | Synthetic data | Reproducible, clearly labelled HPPC-style, dynamic and constant-current datasets from known parameters |
@@ -235,6 +235,20 @@ University, CC BY 4.0):
 |---|---|---|---|---|---|
 | CellTwin 1RC, constant parameters | 18.3 mV | 22.3 mV | 14.7 mV | 66.2 mV | 34.0 mV |
 
+**SOC-dependent parameters.** Candidate models with R0, or R0, R1 and C1, tabulated
+over SOC were fitted on the same HPPC test. One was selected on four tuning cycles
+(Mixed1–4) and reported on the other seven, so selection never sees the test data.
+
+| Median RMSE, 7 test cycles | Whole cycle | SOC > 0.2 | SOC < 0.2 | US06 |
+|---|---|---|---|---|
+| Constant parameters | 34.0 mV | 19.1 mV | 71.7 mV | 42.3 mV |
+| R0 tabulated over SOC (selected) | 32.7 mV | 17.6 mV | 69.8 mV | 40.4 mV |
+
+The R0 table improves all seven test cycles (by 0.7–1.9 mV). Tabulating R1 and C1 as
+well fits the calibration data much better (15.8 vs 25.0 mV) but predicts worse. Its
+time constant oscillates between breakpoints as it absorbs unmodelled dynamics, so it
+was not selected.
+
 The model captures the fast dynamics, but errors grow below 20 % SOC and on the most
 aggressive profile (US06, up to 6C, 42 mV RMSE). The measured relaxation has a slow
 tail that one RC branch cannot reproduce, and the OCV hysteresis is not modelled.
@@ -270,7 +284,7 @@ Validation against public experimental datasets is a roadmap item.
 
 ## Current limitations
 
-- Single RC branch; parameters independent of SOC, temperature, current and age.
+- Single RC branch; parameters may depend on SOC but not on temperature, current or age.
 - Isothermal; temperature is recorded and checked but not modelled.
 - No OCV hysteresis; capacity and OCV must be known from separate tests.
 - Calibration assumes the record starts relaxed.
@@ -286,8 +300,9 @@ Validation against public experimental datasets is a roadmap item.
    pipeline) and for LG 18650HG2 at 25 °C (ECM). Next: the remaining five LG HG2
    temperatures and a second cell (e.g. the Samsung INR21700 30T dataset in the same
    format).
-2. **Richer ECMs**, prioritized by the LG HG2 results: SOC-dependent parameters, a
-   second RC branch for slow relaxation, OCV hysteresis, temperature-dependent
+2. **Richer ECMs**, prioritized by the LG HG2 results. SOC-dependent parameters are
+   done; R0(SOC) helped modestly, and R1/C1 tables overfit with a single RC branch.
+   Next: a second RC branch for slow relaxation, OCV hysteresis, temperature-dependent
    parameters, and OCV extraction from GITT tests.
 3. **State estimation**: EKF/UKF for online SOC; recursive parameter estimation.
 4. **Digital-twin functionality**: sequential ingestion, online recalibration,

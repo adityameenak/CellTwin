@@ -15,9 +15,11 @@ from celltwin.data.dataset import CyclingData
 from celltwin.data.loader import ColumnMapping, from_dataframe, load_csv
 from celltwin.estimation.metrics import ErrorMetrics, compute_error_metrics
 from celltwin.estimation.parameter_fitting import FitResult, fit_thevenin
+from celltwin.estimation.soc_dependent_fitting import fit_thevenin_soc_dependent
 from celltwin.models.electrical import (
     OperatingLimits,
     SimulationResult,
+    SOCDependentParameters,
     TheveninModel,
     TheveninParameters,
 )
@@ -34,12 +36,14 @@ __all__ = [
     "FitResult",
     "OCVCurve",
     "OperatingLimits",
+    "SOCDependentParameters",
     "SimulationResult",
     "TheveninModel",
     "TheveninParameters",
     "__version__",
     "compute_error_metrics",
     "fit_thevenin",
+    "fit_thevenin_soc_dependent",
     "from_dataframe",
     "load_csv",
 ]

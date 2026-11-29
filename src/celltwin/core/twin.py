@@ -26,12 +26,15 @@ from celltwin.data.dataset import CyclingData
 from celltwin.data.loader import ColumnMapping, from_dataframe, load_csv
 from celltwin.estimation.metrics import ErrorMetrics, compute_error_metrics
 from celltwin.estimation.parameter_fitting import FitResult, fit_thevenin, soc_from_rest_voltage
+from celltwin.estimation.soc_dependent_fitting import fit_thevenin_soc_dependent
 from celltwin.exceptions import CellTwinWarning, ModelNotCalibratedError, ParameterError
 from celltwin.models.electrical import (
+    CircuitParameters,
     CurrentInterpolation,
     LimitAction,
     OperatingLimits,
     SimulationResult,
+    SOCDependentParameters,
     TheveninModel,
     TheveninParameters,
 )
@@ -145,7 +148,7 @@ class DigitalTwin:
 
         self.data: CyclingData | None = None
         self.ocv_curve: OCVCurve | None = None
-        self.parameters: TheveninParameters | None = None
+        self.parameters: CircuitParameters | None = None
         self.fit_result: FitResult | None = None
         self.calibration_history: list[FitResult] = []
         self.evaluations: list[EvaluationResult] = []
@@ -204,12 +207,37 @@ class DigitalTwin:
         return self.ocv_curve
 
     def set_parameters(
-        self, *, r0_ohm: float, r1_ohm: float, c1_farad: float
-    ) -> TheveninParameters:
-        """Set known circuit parameters directly (e.g. from a previous study)."""
-        self.parameters = TheveninParameters(
-            r0_ohm=r0_ohm, r1_ohm=r1_ohm, c1_farad=c1_farad, capacity_ah=self.nominal_capacity_ah
-        )
+        self,
+        *,
+        r0_ohm: float | None = None,
+        r1_ohm: float | None = None,
+        c1_farad: float | None = None,
+        parameters: CircuitParameters | None = None,
+    ) -> CircuitParameters:
+        """Set known circuit parameters directly (e.g. from a previous study).
+
+        Either give constant values (``r0_ohm``, ``r1_ohm``, ``c1_farad``; the capacity
+        is ``nominal_capacity_ah``) or a complete ``parameters`` object, constant or
+        SOC-dependent.
+        """
+        scalars = (r0_ohm, r1_ohm, c1_farad)
+        if parameters is not None:
+            if any(v is not None for v in scalars):
+                raise ParameterError("Give either parameters or r0_ohm/r1_ohm/c1_farad, not both.")
+            if not isinstance(parameters, TheveninParameters | SOCDependentParameters):
+                raise ParameterError(
+                    "parameters must be TheveninParameters or SOCDependentParameters."
+                )
+            self.parameters = parameters
+        else:
+            if any(v is None for v in scalars):
+                raise ParameterError("r0_ohm, r1_ohm and c1_farad are all required.")
+            self.parameters = TheveninParameters(
+                r0_ohm=r0_ohm,  # type: ignore[arg-type]
+                r1_ohm=r1_ohm,  # type: ignore[arg-type]
+                c1_farad=c1_farad,  # type: ignore[arg-type]
+                capacity_ah=self.nominal_capacity_ah,
+            )
         return self.parameters
 
     # ------------------------------------------------------------------ helpers
@@ -218,7 +246,7 @@ class DigitalTwin:
             raise ModelNotCalibratedError("Set an OCV curve first (set_ocv_curve).")
         return self.ocv_curve
 
-    def _require_parameters(self) -> TheveninParameters:
+    def _require_parameters(self) -> CircuitParameters:
         if self.parameters is None:
             raise ModelNotCalibratedError(
                 "Model parameters are not set; call fit() or set_parameters() first."
@@ -262,8 +290,9 @@ class DigitalTwin:
         model: str = "thevenin",
         parameters: Sequence[str] = ("R0", "R1", "C1"),
         initial_soc: float | None = None,
-        initial_guess: Mapping[str, float] | None = None,
+        initial_guess: Mapping[str, float] | CircuitParameters | None = None,
         bounds: Mapping[str, tuple[float, float]] | None = None,
+        soc_breakpoints: ArrayLike | None = None,
         mapping: ColumnMapping | None = None,
         **fit_options: Any,
     ) -> FitResult:
@@ -274,19 +303,26 @@ class DigitalTwin:
         data
             Calibration data; defaults to the data passed to :meth:`load_data`.
         model
-            Model type. Only ``"thevenin"`` (first-order RC) is available in v0.1.
+            ``"thevenin"``: first-order RC model with constant parameters.
+            ``"thevenin_soc"``: the same model with R0, R1 and C1 tabulated over SOC at
+            ``soc_breakpoints`` (see :func:`celltwin.fit_thevenin_soc_dependent`).
         parameters
-            Parameters to estimate: subset of ``("R0", "R1", "C1", "SOC0")``.
+            Parameters to estimate: subset of ``("R0", "R1", "C1", "SOC0")`` for
+            ``"thevenin"``; subset of ``("R0", "R1", "C1")`` for ``"thevenin_soc"``.
         initial_soc
             SOC at the first sample. If omitted and ``"SOC0"`` is not estimated, it is
             inferred from the first sample's voltage via the OCV curve, which assumes the
             record starts from a fully relaxed rest.
         initial_guess
-            Starting values. Circuit parameters that are not estimated default to
-            the values already set on this object (from :meth:`set_parameters` or a
-            previous fit).
+            Starting values. For ``"thevenin"`` a mapping by symbol; parameters that are
+            not estimated default to the values already set on this object. For
+            ``"thevenin_soc"`` a parameter object; if omitted, the parameters already
+            set on this object are used, otherwise a constant-parameter fit on the same
+            data.
         bounds
             Parameter bounds overriding the defaults.
+        soc_breakpoints
+            SOC breakpoints of the parameter tables (required for ``"thevenin_soc"``).
         mapping
             Column mapping when ``data`` is a CSV path or DataFrame.
         **fit_options
@@ -296,9 +332,10 @@ class DigitalTwin:
         -------
         FitResult
         """
-        if model != "thevenin":
+        if model not in ("thevenin", "thevenin_soc"):
             raise NotImplementedError(
-                f"Model {model!r} is not available; CellTwin 0.1 supports 'thevenin'."
+                f"Model {model!r} is not available; supported models are 'thevenin' and "
+                "'thevenin_soc'."
             )
         if data is None:
             if self.data is None:
@@ -308,33 +345,60 @@ class DigitalTwin:
             calibration = self._as_cycling_data(data, mapping, True, {})
         ocv = self._require_ocv()
 
-        guess: dict[str, float] = {}
-        if self.parameters is not None:
-            for symbol in ("R0", "R1", "C1"):
-                if symbol not in parameters:
-                    guess[symbol] = self.parameters.get(symbol)
-        guess.update(initial_guess or {})
-
         soc_source = "user"
         if initial_soc is None and "SOC0" not in parameters:
             initial_soc = self.initial_soc_from_rest(calibration)
             soc_source = "OCV lookup of initial rest voltage"
 
-        result = fit_thevenin(
-            calibration.time_s,
-            calibration.current_a,
-            calibration.voltage_v,
-            ocv,
-            self.nominal_capacity_ah,
-            parameters=parameters,
-            initial_soc=initial_soc,
-            initial_soc_source=soc_source,
-            initial_guess=guess,
-            bounds=bounds,
-            current_interpolation=self.current_interpolation,
-            rest_threshold_a=self.rest_threshold_a,
-            **fit_options,
-        )
+        if model == "thevenin_soc":
+            if soc_breakpoints is None:
+                raise ParameterError("soc_breakpoints are required for model='thevenin_soc'.")
+            if initial_guess is not None and not isinstance(
+                initial_guess, TheveninParameters | SOCDependentParameters
+            ):
+                raise ParameterError(
+                    "For model='thevenin_soc', initial_guess must be a parameter object."
+                )
+            result = fit_thevenin_soc_dependent(
+                calibration.time_s,
+                calibration.current_a,
+                calibration.voltage_v,
+                ocv,
+                self.nominal_capacity_ah,
+                soc_breakpoints,
+                initial_soc=initial_soc,  # type: ignore[arg-type]
+                initial_soc_source=soc_source,
+                parameters=parameters,
+                initial_guess=initial_guess if initial_guess is not None else self.parameters,
+                bounds=bounds,
+                current_interpolation=self.current_interpolation,
+                rest_threshold_a=self.rest_threshold_a,
+                **fit_options,
+            )
+        else:
+            if isinstance(initial_guess, TheveninParameters | SOCDependentParameters):
+                raise ParameterError("For model='thevenin', initial_guess must be a mapping.")
+            guess: dict[str, float] = {}
+            if isinstance(self.parameters, TheveninParameters):
+                for symbol in ("R0", "R1", "C1"):
+                    if symbol not in parameters:
+                        guess[symbol] = self.parameters.get(symbol)
+            guess.update(initial_guess or {})
+            result = fit_thevenin(
+                calibration.time_s,
+                calibration.current_a,
+                calibration.voltage_v,
+                ocv,
+                self.nominal_capacity_ah,
+                parameters=parameters,
+                initial_soc=initial_soc,
+                initial_soc_source=soc_source,
+                initial_guess=guess,
+                bounds=bounds,
+                current_interpolation=self.current_interpolation,
+                rest_threshold_a=self.rest_threshold_a,
+                **fit_options,
+            )
         self.parameters = result.parameters
         self.fit_result = result
         self.calibration_history.append(result)
@@ -491,11 +555,19 @@ class DigitalTwin:
             f"capacity: {self.nominal_capacity_ah:g} Ah",
             f"  OCV curve: {self.ocv_curve!r}" if self.ocv_curve else "  OCV curve: not set",
         ]
-        if self.parameters is not None:
-            p = self.parameters
+        p = self.parameters
+        if isinstance(p, TheveninParameters):
             lines.append(
                 f"  parameters: R0 = {p.r0_ohm:.5g} Ohm, R1 = {p.r1_ohm:.5g} Ohm, "
                 f"C1 = {p.c1_farad:.5g} F (tau1 = {p.tau1_s:.4g} s)"
+            )
+        elif isinstance(p, SOCDependentParameters):
+            lines.append(
+                f"  parameters: SOC-dependent, {p.soc_breakpoints.size} breakpoints "
+                f"(SOC {p.soc_breakpoints[0]:g}-{p.soc_breakpoints[-1]:g}); "
+                f"R0 {1e3 * p.r0_ohm.min():.4g}-{1e3 * p.r0_ohm.max():.4g} mOhm, "
+                f"R1 {1e3 * p.r1_ohm.min():.4g}-{1e3 * p.r1_ohm.max():.4g} mOhm, "
+                f"tau1 {p.tau1_s.min():.4g}-{p.tau1_s.max():.4g} s"
             )
         else:
             lines.append("  parameters: not set")
