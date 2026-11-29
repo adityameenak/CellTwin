@@ -8,6 +8,22 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- Optional second RC branch (`r2_ohm`, `c2_farad`) and one-state hysteresis
+  (`hysteresis_v` M, `hysteresis_rate` γ) in `TheveninParameters` and
+  `SOCDependentParameters`.
+  - Exact discrete-time integration (`integrate_hysteresis`).
+  - `initial_hysteresis` in simulation, fitting and evaluation.
+  - Per-branch voltages and the hysteresis state in `SimulationResult`.
+- `fit_thevenin` estimates `R2`, `C2`, `M` and `GAMMA`; the model structure follows from
+  the estimated or supplied symbols.
+  - `fit_thevenin_soc_dependent` tabulates R2/C2 and estimates M/γ as scalars.
+  - A note is issued when RC branch 1 ends up slower than branch 2.
+- LG HG2 example: model-structure selection over eight candidates, plus a drive-cycle
+  calibration diagnostic.
+  - The selected model (1RC + hysteresis + R0(SOC)) lowers the test median RMSE from
+    34.0 to 27.5 mV and US06 from 42.3 to 25.6 mV.
+  - The second RC branch does not improve prediction when calibrated on HPPC.
+
 - `SOCDependentParameters`: R0, R1 and C1 as look-up tables over SOC. Linear
   interpolation, end values held.
   - `TheveninModel` simulates them with midpoint-SOC evaluation of the exact RC update
@@ -23,10 +39,6 @@ All notable changes are documented here. The format follows
     test cycles.
   - Full R0/R1/C1 tables overfit and are not selected.
 - `FitResult.notes`; `DigitalTwin.set_parameters(parameters=...)`.
-
-### Changed
-
-- Correlation warnings are capped at ten, with a count of the rest.
 - `celltwin.data.adapters.mcmaster`: adapter for McMaster University cell-test exports.
   - Verified on the LG 18650HG2 dataset (CC BY 4.0).
   - Charge-positive current is converted on import.
@@ -54,6 +66,11 @@ All notable changes are documented here. The format follows
   square-wave cells 25–28, ≤ 1.2e-4); it also covers capacity fade, EIS trends, and
   why the dataset cannot validate ECM dynamics.
 - Dataset documentation page with download, checksum, terms and citation.
+
+### Changed
+
+- Fit summaries collapse fixed tables that are constant across breakpoints.
+- Correlation warnings are capped at ten, with a count of the rest.
 
 ## [0.1.0] - 2026-11-29
 

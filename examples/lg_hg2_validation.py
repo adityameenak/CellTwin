@@ -1,4 +1,4 @@
-"""Experimental validation of the Thevenin (1RC) model on the LG 18650HG2 dataset, 25 degC.
+"""Experimental validation of Thevenin models on the LG 18650HG2 dataset, 25 degC.
 
 Workflow
 --------
@@ -10,10 +10,13 @@ Workflow
 3. **Validation**: prediction of 11 drive cycles not used for fitting (UDDS, LA92,
    US06, Mixed1-8), each starting from full charge. The HWFET file at 25 degC holds no
    drive cycle (zero current only) and is skipped.
-4. **SOC-dependent parameters**: candidate models with R0 (or R0, R1 and C1) tabulated
-   over SOC are fitted on the same HPPC test. One candidate is *selected* on four
-   tuning cycles (Mixed1-4) and *reported* on the remaining seven test cycles, so the
-   data used to choose the model never measure its accuracy.
+4. **Model structure**: candidate models (SOC-dependent tables, one-state hysteresis, a
+   second RC branch) are fitted on the same HPPC test. One candidate is *selected* on
+   four tuning cycles (Mixed1-4) and *reported* on the remaining seven test cycles, so
+   the data used to choose the model never measure its accuracy. Every test starts
+   after a full CC-CV charge, so the initial hysteresis state is +1.
+5. **Diagnostic**: a 2RC model calibrated on a drive cycle instead of HPPC, to show
+   what the extra flexibility is used for.
 
 Errors are reported over the whole record and in SOC bands, because a constant-
 parameter 1RC model is expected to degrade at low SOC and high current.
@@ -58,12 +61,22 @@ RELAXED_REST_S = 1800.0
 TUNING_TESTS = ("Mixed1", "Mixed2", "Mixed3", "Mixed4")
 TEST_TESTS = ("UDDS", "LA92", "US06", "Mixed5", "Mixed6", "Mixed7", "Mixed8")
 SOC_BREAKPOINTS = np.array([0.0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
-SOC_CANDIDATES = (
-    ("R0 table", ("R0",), 0.0),
-    ("R0/R1/C1 tables", ("R0", "R1", "C1"), 0.0),
-    ("R0/R1/C1 tables, s=3 mV", ("R0", "R1", "C1"), 0.003),
-    ("R0/R1/C1 tables, s=10 mV", ("R0", "R1", "C1"), 0.01),
+RC1 = ("R0", "R1", "C1")
+RC2 = (*RC1, "R2", "C2")
+HYSTERESIS = ("M", "GAMMA")
+BASELINE = "1RC (baseline)"
+CANDIDATES = (
+    # label, constant-fit symbols, tabulated symbols (None = constant), smoothing [V]
+    ("1RC, R0 table", RC1, ("R0",), 0.0),
+    ("1RC, R0/R1/C1 tables", RC1, RC1, 0.0),
+    ("1RC, R0/R1/C1 tables, s=3 mV", RC1, RC1, 0.003),
+    ("1RC, R0/R1/C1 tables, s=10 mV", RC1, RC1, 0.01),
+    ("1RC + hysteresis", (*RC1, *HYSTERESIS), None, 0.0),
+    ("1RC + hysteresis, R0 table", (*RC1, *HYSTERESIS), ("R0",), 0.0),
+    ("2RC", RC2, None, 0.0),
+    ("2RC + hysteresis", (*RC2, *HYSTERESIS), None, 0.0),
 )
+INITIAL_HYSTERESIS = 1.0  # every test starts after a full CC-CV charge
 
 
 def banner(text: str) -> None:
@@ -92,6 +105,25 @@ def split_rmse_mv(soc: np.ndarray, residual: np.ndarray) -> tuple[float, float, 
         return float(1e3 * np.sqrt(np.mean(residual[mask] ** 2))) if mask.any() else np.nan
 
     return rmse(finite), rmse(finite & ~low), rmse(finite & low)
+
+
+def describe(parameters: object) -> str:
+    """Compact description of constant parameters (tables are summarized as such)."""
+    if np.ndim(parameters.tau1_s) > 0:  # type: ignore[attr-defined]
+        text = "SOC tables"
+    else:
+        text = (
+            f"R0 {1e3 * parameters.r0_ohm:.1f} mOhm, R1 {1e3 * parameters.r1_ohm:.1f} mOhm, "  # type: ignore[attr-defined]
+            f"tau1 {parameters.tau1_s:.0f} s"  # type: ignore[attr-defined]
+        )
+        if parameters.tau2_s is not None:  # type: ignore[attr-defined]
+            text += f"; R2 {1e3 * parameters.r2_ohm:.1f} mOhm, tau2 {parameters.tau2_s:.0f} s"  # type: ignore[attr-defined]
+    if parameters.has_hysteresis:  # type: ignore[attr-defined]
+        text += (
+            f"; M {1e3 * parameters.hysteresis_v:.1f} mV, "  # type: ignore[attr-defined]
+            f"gamma {parameters.hysteresis_rate:.1f}"  # type: ignore[attr-defined]
+        )
+    return text
 
 
 def relaxed_rest_points(data, capacity_ah: float) -> tuple[np.ndarray, np.ndarray]:
@@ -214,30 +246,42 @@ def main() -> None:
     print("  median over cycles: " + ", ".join(f"{k}: {v:.1f} mV" for k, v in summary.items()))
     table.to_csv(args.output_dir / "lg_hg2_25degC_validation_metrics.csv", index=False)
 
-    # 4. SOC-dependent parameters ---------------------------------------------------------
-    banner("4. SOC-dependent parameters: select on tuning cycles, report on test cycles")
-    print(f"  breakpoints: {SOC_BREAKPOINTS.tolist()}")
+    # 4. model structure -----------------------------------------------------------------
+    banner("4. Model structure: select on tuning cycles, report on test cycles")
+    print(f"  SOC breakpoints for tables: {SOC_BREAKPOINTS.tolist()}")
     print(f"  tuning (selection only): {', '.join(TUNING_TESTS)}")
     print(f"  test (reported): {', '.join(TEST_TESTS)}")
-    candidates: dict[str, tuple[DigitalTwin, object]] = {"constant (baseline)": (cell, fit)}
-    for label, symbols, smoothing in SOC_CANDIDATES:
+    candidates: dict[str, tuple[DigitalTwin, object]] = {BASELINE: (cell, fit)}
+    for label, constant_symbols, table_symbols, smoothing in CANDIDATES:
         candidate = DigitalTwin(nominal_capacity_ah=capacity, chemistry="NMC (LG 18650HG2)")
         candidate.set_ocv_curve(ocv.curve)
         candidate_fit = candidate.fit(
             hppc,
-            model="thevenin_soc",
-            soc_breakpoints=SOC_BREAKPOINTS,
-            parameters=list(symbols),
-            smoothing_v=smoothing,
+            parameters=list(constant_symbols),
             initial_soc=1.0,
-            initial_guess=fit.parameters,  # warm start from the constant fit
+            initial_hysteresis=INITIAL_HYSTERESIS,
         )
+        if table_symbols is not None:
+            candidate_fit = candidate.fit(  # warm start from the constant fit above
+                hppc,
+                model="thevenin_soc",
+                soc_breakpoints=SOC_BREAKPOINTS,
+                parameters=list(table_symbols),
+                smoothing_v=smoothing,
+                initial_soc=1.0,
+                initial_hysteresis=INITIAL_HYSTERESIS,
+            )
         candidates[label] = (candidate, candidate_fit)
 
     def cycle_errors(twin: DigitalTwin, tests: tuple[str, ...]) -> pd.DataFrame:
         records = []
         for test in tests:
-            ev = twin.evaluate(cycle_data[test], initial_soc=1.0, on_limit="ignore")
+            ev = twin.evaluate(
+                cycle_data[test],
+                initial_soc=1.0,
+                initial_hysteresis=INITIAL_HYSTERESIS,
+                on_limit="ignore",
+            )
             whole, high, low = split_rmse_mv(ev.simulation.soc, ev.residuals_v)
             records.append(
                 {
@@ -256,20 +300,22 @@ def main() -> None:
             {
                 "candidate": label,
                 "hppc_rmse_mv": 1e3 * candidate_fit.metrics.rmse_v,
-                "identifiability_warnings": len(candidate_fit.diagnostics.warnings),
+                "warnings": len(candidate_fit.diagnostics.warnings),
                 "tuning_median_rmse_mv": tuning["rmse_mv"].median(),
-                "tuning_median_above_0.2_mv": tuning["rmse_soc_above_0.2_mv"].median(),
-                "tuning_median_below_0.2_mv": tuning["rmse_soc_below_0.2_mv"].median(),
+                "tuning_above_0.2_mv": tuning["rmse_soc_above_0.2_mv"].median(),
+                "tuning_below_0.2_mv": tuning["rmse_soc_below_0.2_mv"].median(),
+                "parameters": describe(twin.parameters),
             }
         )
     selection_table = pd.DataFrame(selection)
-    print(selection_table.to_string(index=False, float_format=lambda v: f"{v:.1f}"))
-    soc_rows = selection_table[selection_table["candidate"] != "constant (baseline)"]
-    selected = str(soc_rows.loc[soc_rows["tuning_median_rmse_mv"].idxmin(), "candidate"])
+    with pd.option_context("display.width", 200, "display.max_colwidth", 70):
+        print(selection_table.to_string(index=False, float_format=lambda v: f"{v:.1f}"))
+    others = selection_table[selection_table["candidate"] != BASELINE]
+    selected = str(others.loc[others["tuning_median_rmse_mv"].idxmin(), "candidate"])
     print(f"  selected on tuning cycles: {selected}")
 
     comparison = []
-    for label in ("constant (baseline)", selected):
+    for label in (BASELINE, selected):
         errors = cycle_errors(candidates[label][0], TEST_TESTS)
         errors.insert(0, "model", label)
         comparison.append(errors)
@@ -280,16 +326,47 @@ def main() -> None:
     print("  test-cycle RMSE [mV]:")
     print(
         comparison_table.pivot(index="test", columns="model", values="rmse_mv")
-        .loc[list(TEST_TESTS)]
+        .loc[list(TEST_TESTS), [BASELINE, selected]]
         .to_string(float_format=lambda v: f"{v:.1f}")
     )
     print("  test-cycle medians [mV]:")
     print(medians.to_string(float_format=lambda v: f"{v:.1f}"))
-    selected_params = candidates[selected][0].parameters
-    print(f"  {selected} at the breakpoints:")
-    print(selected_params.table().to_string(index=False, float_format=lambda v: f"{v:.5g}"))
-    selection_table.to_csv(args.output_dir / "lg_hg2_25degC_soc_selection.csv", index=False)
-    comparison_table.to_csv(args.output_dir / "lg_hg2_25degC_soc_test_comparison.csv", index=False)
+    print("  for information only (not used for selection): test-cycle medians [mV]")
+    for label, (twin, _) in candidates.items():
+        info = cycle_errors(twin, TEST_TESTS)
+        print(
+            f"    {label:<32} whole {info['rmse_mv'].median():5.1f}, "
+            f"above 0.2 {info['rmse_soc_above_0.2_mv'].median():5.1f}, "
+            f"below 0.2 {info['rmse_soc_below_0.2_mv'].median():5.1f}"
+        )
+    selected_twin, selected_fit = candidates[selected]
+    print(f"  selected model ({selected}):")
+    print("\n".join("  " + line for line in selected_fit.summary().splitlines()))
+    selection_table.to_csv(args.output_dir / "lg_hg2_25degC_model_selection.csv", index=False)
+    comparison_table.to_csv(args.output_dir / "lg_hg2_25degC_test_comparison.csv", index=False)
+
+    # 5. diagnostic --------------------------------------------------------------------------
+    banner("5. Diagnostic: 2RC calibrated on a drive cycle (Mixed1) instead of HPPC")
+    diagnostic = DigitalTwin(nominal_capacity_ah=capacity)
+    diagnostic.set_ocv_curve(ocv.curve)
+    diagnostic_fit = diagnostic.fit(cycle_data["Mixed1"], parameters=list(RC2), initial_soc=1.0)
+    diagnostic_errors = cycle_errors(diagnostic, TEST_TESTS)
+    at_bound = [e.name for e in diagnostic_fit.estimates.values() if e.at_bound]
+    print(f"  parameters: {describe(diagnostic.parameters)}")
+    us06_rmse = float(diagnostic_errors.set_index("test").loc["US06", "rmse_mv"])
+    print(
+        f"  test-cycle median RMSE {diagnostic_errors['rmse_mv'].median():.1f} mV, "
+        f"US06 {us06_rmse:.1f} mV"
+    )
+    print(f"  estimates on a bound: {at_bound or 'none'}")
+    single = DigitalTwin(nominal_capacity_ah=capacity)
+    single.set_ocv_curve(ocv.curve)
+    single.fit(cycle_data["Mixed1"], parameters=list(RC1), initial_soc=1.0)
+    print(f"  1RC calibrated on the same cycle: {describe(single.parameters)}")
+    print("  A second RC branch with a time constant of many hours behaves like a series")
+    print("  capacitor, i.e. a voltage term proportional to charge throughput. It corrects")
+    print("  the OCV slope or capacity for drive-cycle use rather than describing relaxation,")
+    print("  so this calibration is not a physically meaningful model and is not selected.")
 
     # figures ----------------------------------------------------------------------
     banner("Saving figures")
@@ -409,18 +486,18 @@ def main() -> None:
         ax.grid(axis="x", visible=False)
         saved.append((fig, "lg_hg2_validation_rmse.png"))
 
-        full = candidates["R0/R1/C1 tables"][0].parameters
+        full = candidates["1RC, R0/R1/C1 tables"][0].parameters
         fig, (ax_r0, ax_tau) = plt.subplots(1, 2, figsize=(9.0, 3.6))
         ax_r0.axhline(
             1e3 * fit.parameters.r0_ohm, color=COLORS["muted"], linestyle=":", label="Constant fit"
         )
         ax_r0.plot(
             SOC_BREAKPOINTS,
-            1e3 * candidates["R0 table"][0].parameters.r0_ohm,
+            1e3 * candidates["1RC, R0 table"][0].parameters.r0_ohm,
             color=SERIES_COLORS[0],
             marker="o",
             markersize=6,
-            label="R0 table (selected)",
+            label="R0 table",
         )
         ax_r0.plot(
             SOC_BREAKPOINTS,
@@ -452,7 +529,7 @@ def main() -> None:
         ax_tau.set_ylabel("τ1 = R1·C1 [s]")
         ax_tau.set_title("RC time constant (unconstrained tables)")
         ax_tau.legend(loc="upper right")
-        fig.suptitle("LG HG2 25 °C: parameters fitted on the HPPC test")
+        fig.suptitle("LG HG2 25 °C: 1RC parameters tabulated over SOC (fitted on HPPC)")
         saved.append((fig, "lg_hg2_soc_parameters.png"))
 
         fig, ax = plt.subplots(figsize=(7.0, 3.6))
@@ -460,15 +537,33 @@ def main() -> None:
             list(TEST_TESTS)
         ]
         x = np.arange(len(pivot))
-        for k, (label, offset) in enumerate((("constant (baseline)", -0.2), (selected, 0.2))):
+        for k, (label, offset) in enumerate(((BASELINE, -0.2), (selected, 0.2))):
             ax.bar(x + offset, pivot[label], width=0.38, color=SERIES_COLORS[k], label=label)
         ax.set_xticks(x, pivot.index, fontsize=8)
         ax.set_ylabel("Voltage RMSE [mV]")
         ax.set_ylim(0, 1.3 * float(pivot.to_numpy().max()))
-        ax.set_title("LG HG2 25 °C test cycles: constant vs selected SOC-dependent model")
+        ax.set_title("LG HG2 25 °C test cycles: baseline vs selected model")
         ax.legend(loc="upper center", ncols=2)
         ax.grid(axis="x", visible=False)
-        saved.append((fig, "lg_hg2_soc_comparison.png"))
+        saved.append((fig, "lg_hg2_model_comparison.png"))
+
+        us06 = selected_twin.evaluate(
+            cycle_data["US06"],
+            initial_soc=1.0,
+            initial_hysteresis=INITIAL_HYSTERESIS,
+            on_limit="ignore",
+        )
+        saved.append(
+            (
+                plot_voltage_comparison(
+                    us06.simulation.time_s,
+                    us06.measured_voltage_v,
+                    us06.simulation.terminal_voltage_v,
+                    title=f"LG HG2 25 °C validation: US06, {selected}",
+                ),
+                "lg_hg2_us06_selected_prediction.png",
+            )
+        )
     for fig, name in saved:
         path = args.output_dir / name
         fig.savefig(path)

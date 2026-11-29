@@ -293,6 +293,7 @@ class DigitalTwin:
         initial_guess: Mapping[str, float] | CircuitParameters | None = None,
         bounds: Mapping[str, tuple[float, float]] | None = None,
         soc_breakpoints: ArrayLike | None = None,
+        initial_hysteresis: float = 0.0,
         mapping: ColumnMapping | None = None,
         **fit_options: Any,
     ) -> FitResult:
@@ -303,12 +304,16 @@ class DigitalTwin:
         data
             Calibration data; defaults to the data passed to :meth:`load_data`.
         model
-            ``"thevenin"``: first-order RC model with constant parameters.
-            ``"thevenin_soc"``: the same model with R0, R1 and C1 tabulated over SOC at
-            ``soc_breakpoints`` (see :func:`celltwin.fit_thevenin_soc_dependent`).
+            ``"thevenin"``: Thevenin model with constant parameters.
+            ``"thevenin_soc"``: the same model with circuit elements tabulated over SOC
+            at ``soc_breakpoints`` (see :func:`celltwin.fit_thevenin_soc_dependent`).
+            The structure (one or two RC branches, hysteresis) follows from the symbols
+            estimated or supplied.
         parameters
-            Parameters to estimate: subset of ``("R0", "R1", "C1", "SOC0")`` for
-            ``"thevenin"``; subset of ``("R0", "R1", "C1")`` for ``"thevenin_soc"``.
+            Parameters to estimate. ``"thevenin"``: subset of ``("R0", "R1", "C1",
+            "R2", "C2", "M", "GAMMA", "SOC0")``. ``"thevenin_soc"``: circuit elements
+            ``("R0", "R1", "C1", "R2", "C2")`` are tabulated, ``"M"``/``"GAMMA"`` are
+            scalars.
         initial_soc
             SOC at the first sample. If omitted and ``"SOC0"`` is not estimated, it is
             inferred from the first sample's voltage via the OCV curve, which assumes the
@@ -323,6 +328,9 @@ class DigitalTwin:
             Parameter bounds overriding the defaults.
         soc_breakpoints
             SOC breakpoints of the parameter tables (required for ``"thevenin_soc"``).
+        initial_hysteresis
+            Hysteresis state at the first sample in [-1, 1] (only used with hysteresis):
+            +1 after a full charge, -1 after a long discharge, 0 if unknown.
         mapping
             Column mapping when ``data`` is a CSV path or DataFrame.
         **fit_options
@@ -373,6 +381,7 @@ class DigitalTwin:
                 bounds=bounds,
                 current_interpolation=self.current_interpolation,
                 rest_threshold_a=self.rest_threshold_a,
+                initial_hysteresis=initial_hysteresis,
                 **fit_options,
             )
         else:
@@ -380,7 +389,7 @@ class DigitalTwin:
                 raise ParameterError("For model='thevenin', initial_guess must be a mapping.")
             guess: dict[str, float] = {}
             if isinstance(self.parameters, TheveninParameters):
-                for symbol in ("R0", "R1", "C1"):
+                for symbol in self.parameters.symbols:
                     if symbol not in parameters:
                         guess[symbol] = self.parameters.get(symbol)
             guess.update(initial_guess or {})
@@ -397,6 +406,7 @@ class DigitalTwin:
                 bounds=bounds,
                 current_interpolation=self.current_interpolation,
                 rest_threshold_a=self.rest_threshold_a,
+                initial_hysteresis=initial_hysteresis,
                 **fit_options,
             )
         self.parameters = result.parameters
@@ -418,16 +428,22 @@ class DigitalTwin:
         time: ArrayLike,
         initial_soc: float,
         *,
-        initial_polarization_v: float = 0.0,
+        initial_polarization_v: float | ArrayLike = 0.0,
+        initial_hysteresis: float = 0.0,
         on_limit: LimitAction = "warn",
     ) -> SimulationResult:
-        """Simulate a current profile [A, positive = discharge] at times ``time`` [s]."""
+        """Simulate a current profile [A, positive = discharge] at times ``time`` [s].
+
+        ``initial_polarization_v`` is a pair for two RC branches; ``initial_hysteresis``
+        is the hysteresis state in [-1, 1] (ignored without hysteresis).
+        """
         return self.model.simulate(
             time,
             current,
             initial_soc,
             initial_polarization_v=initial_polarization_v,
             on_limit=on_limit,
+            initial_hysteresis=initial_hysteresis,
         )
 
     def evaluate(
@@ -435,6 +451,7 @@ class DigitalTwin:
         data: DataSource,
         *,
         initial_soc: float | None = None,
+        initial_hysteresis: float = 0.0,
         mapping: ColumnMapping | None = None,
         strict: bool = True,
         on_limit: LimitAction = "warn",
@@ -453,6 +470,8 @@ class DigitalTwin:
             Evaluation data (CSV path, DataFrame or :class:`CyclingData`).
         initial_soc
             SOC at the first sample; inferred from a rest voltage if omitted.
+        initial_hysteresis
+            Hysteresis state at the first sample in [-1, 1] (ignored without hysteresis).
         mapping, strict, **read_csv_kwargs
             Import options when ``data`` is a path or DataFrame.
         on_limit
@@ -495,7 +514,11 @@ class DigitalTwin:
                 )
 
         simulation = model.simulate(
-            evaluation.time_s, evaluation.current_a, initial_soc, on_limit=on_limit
+            evaluation.time_s,
+            evaluation.current_a,
+            initial_soc,
+            on_limit=on_limit,
+            initial_hysteresis=initial_hysteresis,
         )
         measured = evaluation.voltage_v[: len(simulation)]
         result = EvaluationResult(
@@ -557,10 +580,15 @@ class DigitalTwin:
         ]
         p = self.parameters
         if isinstance(p, TheveninParameters):
-            lines.append(
-                f"  parameters: R0 = {p.r0_ohm:.5g} Ohm, R1 = {p.r1_ohm:.5g} Ohm, "
+            text = (
+                f"  parameters ({p.n_rc}RC): R0 = {p.r0_ohm:.5g} Ohm, R1 = {p.r1_ohm:.5g} Ohm, "
                 f"C1 = {p.c1_farad:.5g} F (tau1 = {p.tau1_s:.4g} s)"
             )
+            if p.r2_ohm is not None:
+                text += (
+                    f", R2 = {p.r2_ohm:.5g} Ohm, C2 = {p.c2_farad:.5g} F (tau2 = {p.tau2_s:.4g} s)"
+                )
+            lines.append(text)
         elif isinstance(p, SOCDependentParameters):
             lines.append(
                 f"  parameters: SOC-dependent, {p.soc_breakpoints.size} breakpoints "
@@ -568,9 +596,19 @@ class DigitalTwin:
                 f"R0 {1e3 * p.r0_ohm.min():.4g}-{1e3 * p.r0_ohm.max():.4g} mOhm, "
                 f"R1 {1e3 * p.r1_ohm.min():.4g}-{1e3 * p.r1_ohm.max():.4g} mOhm, "
                 f"tau1 {p.tau1_s.min():.4g}-{p.tau1_s.max():.4g} s"
+                + (
+                    f", tau2 {p.tau2_s.min():.4g}-{p.tau2_s.max():.4g} s"
+                    if p.tau2_s is not None
+                    else ""
+                )
             )
         else:
             lines.append("  parameters: not set")
+        if p is not None and p.has_hysteresis:
+            lines.append(
+                f"  hysteresis: M = {1e3 * p.hysteresis_v:.4g} mV, "  # type: ignore[operator]
+                f"gamma = {p.hysteresis_rate:.4g}"
+            )
         if self.evaluations:
             lines.append("  latest evaluation: " + str(self.evaluations[-1].metrics))
         lines.append(

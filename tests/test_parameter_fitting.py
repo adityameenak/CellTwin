@@ -160,7 +160,7 @@ def test_estimate_on_bound_is_flagged(hppc_noise_free, reference_ocv):
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
-        ({"parameters": ["R2"]}, "Unknown parameter"),
+        ({"parameters": ["R3"]}, "Unknown parameter"),
         ({"parameters": []}, "At least one"),
         ({"parameters": ["R0", "R0"]}, "unique"),
         ({"bounds": {"C1": (10.0, 1.0)}}, "below its upper bound"),

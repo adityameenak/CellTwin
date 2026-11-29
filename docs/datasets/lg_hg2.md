@@ -59,7 +59,7 @@ the cell (`10-25-18_07.39 549_HPPC_25degC_LGHG2.mat`).
 | `Wh` in the HPPC file | Stored as `uint8` | Not imported |
 | `Charge16` | Contains a 0.000 V sample | Not used |
 
-## Results at 25 °C (CellTwin 1RC model)
+## Results at 25 °C
 
 Produced by `python examples/lg_hg2_validation.py`.
 
@@ -141,51 +141,95 @@ fractionally above 1, where the OCV is undefined and is not extrapolated.
 - After each cycle the model relaxes 50–60 mV above the measured voltage (US06).
   Hysteresis and slow diffusion are missing from the model.
 
-### SOC-dependent parameters
+### Model structure: SOC tables, hysteresis and a second RC branch
 
-Four candidate SOC-dependent models (breakpoints at SOC 0, 0.05, 0.1, 0.2, …, 1.0)
-were fitted on the HPPC test, warm-started from the constant fit. The candidate with
-the lowest median RMSE on four **tuning** cycles (Mixed1–4) was selected and then
-evaluated on the seven remaining **test** cycles.
+Eight candidate models were fitted on the same HPPC test, starting from the
+constant-parameter fit where relevant. SOC tables use breakpoints at SOC 0, 0.05, 0.1,
+0.2, …, 1.0. Every test starts after a full CC-CV charge, so the initial hysteresis
+state is +1. The candidate with the lowest median RMSE on four **tuning** cycles
+(Mixed1–4) was selected and then evaluated on the seven remaining **test** cycles.
 
-| Candidate | HPPC RMSE | Identifiability warnings | Tuning median RMSE | above SOC 0.2 | below SOC 0.2 |
-|---|---|---|---|---|---|
-| Constant (baseline) | 25.0 mV | 2 | 34.0 mV | 20.4 mV | 65.5 mV |
-| **R0 table** (selected) | 23.7 mV | 12 | **32.8 mV** | 19.0 mV | 64.0 mV |
-| R0/R1/C1 tables | 15.8 mV | 29 | 47.2 mV | 20.2 mV | 94.7 mV |
-| R0/R1/C1 tables, smoothing 3 mV | 16.2 mV | 32 | 38.7 mV | 16.4 mV | 80.3 mV |
-| R0/R1/C1 tables, smoothing 10 mV | 16.9 mV | 32 | 39.5 mV | 20.1 mV | 78.2 mV |
+| Candidate | HPPC RMSE | Warnings | Tuning median | above SOC 0.2 | below SOC 0.2 | Parameters |
+|---|---|---|---|---|---|---|
+| 1RC (baseline) | 25.0 mV | 2 | 34.0 mV | 20.4 mV | 65.5 mV | R0 22.2 mΩ, R1 36.9 mΩ, τ1 62 s |
+| 1RC, R0 table | 23.7 mV | 12 | 32.8 mV | 19.0 mV | 64.0 mV | |
+| 1RC, R0/R1/C1 tables | 15.8 mV | 29 | 47.2 mV | 20.2 mV | 94.7 mV | |
+| 1RC, R0/R1/C1 tables, smoothing 3 mV | 16.2 mV | 32 | 38.7 mV | 16.4 mV | 80.3 mV | |
+| 1RC, R0/R1/C1 tables, smoothing 10 mV | 16.9 mV | 32 | 39.5 mV | 20.1 mV | 78.2 mV | |
+| 1RC + hysteresis | 21.5 mV | 4 | 28.8 mV | 14.3 mV | 58.8 mV | R0 21.8 mΩ, R1 27.9 mΩ, τ1 46 s, M 22.0 mV, γ 3.3 |
+| **1RC + hysteresis, R0 table** (selected) | 19.6 mV | 9 | **27.5 mV** | 12.7 mV | 57.1 mV | R1 27.9 mΩ, τ1 46 s, M 22.0 mV, γ 3.3 |
+| 2RC | 24.4 mV | 4 | 53.0 mV | 50.3 mV | 54.3 mV | R1 5.1 mΩ, τ1 6 s, R2 60.9 mΩ, τ2 164 s |
+| 2RC + hysteresis | 20.8 mV | 6 | 37.9 mV | 32.7 mV | 51.7 mV | R2 43.4 mΩ, τ2 123 s, M 21.8 mV, γ 3.0 |
 
-Test cycles (not used for selection):
+Test cycles (not used for calibration or selection):
 
-| Cycle | Constant RMSE | R0 table RMSE |
+| Cycle | 1RC baseline | 1RC + hysteresis, R0 table |
 |---|---|---|
-| UDDS | 25.8 mV | 25.1 mV |
-| LA92 | 27.3 mV | 26.3 mV |
-| US06 | 42.3 mV | 40.4 mV |
-| Mixed5 | 35.9 mV | 35.2 mV |
-| Mixed6 | 34.0 mV | 32.7 mV |
-| Mixed7 | 35.6 mV | 34.3 mV |
-| Mixed8 | 33.1 mV | 31.8 mV |
-| **Median** | **34.0 mV** | **32.7 mV** |
+| UDDS | 25.8 mV | 22.5 mV |
+| LA92 | 27.3 mV | 22.6 mV |
+| US06 | 42.3 mV | 25.6 mV |
+| Mixed5 | 35.9 mV | 29.7 mV |
+| Mixed6 | 34.0 mV | 27.5 mV |
+| Mixed7 | 35.6 mV | 28.6 mV |
+| Mixed8 | 33.1 mV | 28.5 mV |
+| **Median** | **34.0 mV** | **27.5 mV** |
 
-Test medians above / below SOC 0.2: 19.1 / 71.7 mV (constant) and 17.6 / 69.8 mV
-(R0 table).
+Test medians above / below SOC 0.2: 19.1 / 71.7 mV (baseline) and 11.8 / 64.4 mV
+(selected). The example also prints every candidate's test medians, for information
+only; selection never uses them.
 
-The fitted R0 is 20.4–21.4 mΩ between 30 % and 90 % SOC. It rises to 22.8 mΩ at 20 %,
-26.5 mΩ at 10 % and 35.8 mΩ at 0 %, and is 23.1 mΩ at full charge. Tabulating R1 and C1
-as well fits the HPPC test much better, but the time constant swings between 5 and
-281 s across neighbouring breakpoints. Those parameters are absorbing slow diffusion
-and hysteresis that a single RC branch cannot represent, so prediction gets worse,
-especially below 20 % SOC and on US06. Smoothing reduces but does not remove the
-problem.
+![Baseline vs selected model](../images/lg_hg2_model_comparison.png)
 
-![SOC-dependent parameters](../images/lg_hg2_soc_parameters.png)
+![US06, selected model](../images/lg_hg2_us06_selected_prediction.png)
 
-![Constant vs SOC-dependent](../images/lg_hg2_soc_comparison.png)
+**What helped.**
 
-Model improvements these results point to: a second RC branch for slow diffusion, a
-hysteresis state, and (for aggressive profiles) current-dependent resistance. Once the
-model structure captures those effects, SOC-dependent R1/C1 tables become
-meaningful. Repeating the analysis at other temperatures will show how strongly the
-parameters depend on temperature.
+- **Hysteresis** gave the largest single gain: tuning median 34.0 → 28.8 mV, and US06
+  bias and oscillation are much reduced.
+  - The fitted M = 22 mV is consistent with the C/20 charge/discharge branch gap
+    (28–38 mV across mid SOC), which also contains resistive losses.
+  - The fitted rate γ ≈ 3.3 is slow: the state moves by one e-fold per about 30 % SOC
+    of throughput. This suggests the hysteresis term mainly represents the gradual
+    transition from the charge branch (after the CC-CV charge) to the discharge branch
+    over the first part of each discharge. It does not resolve individual regenerative
+    pulses.
+- **The R0 table** adds a further, smaller gain. The fitted R0 is 19.9–20.5 mΩ between
+  30 % and 70 % SOC. It rises to 21.9 mΩ at 20 %, 25.6 mΩ at 10 % and 36.7 mΩ at 0 %,
+  and is 24.6 mΩ at full charge.
+
+**What did not help.**
+
+- **Tabulating R1 and C1** fits the HPPC test much better, but the time constant swings
+  between 5 and 281 s across neighbouring breakpoints. Prediction on the tuning cycles
+  gets worse (38.7–47.2 vs 34.0 mV), as does the error below 20 % SOC on the test cycles
+  (77–80 vs 72 mV). The overall test median is only marginally lower than the baseline
+  (32.0–32.6 mV, information only) and well above the selected model's 27.5 mV.
+- **A second RC branch**, calibrated on HPPC, makes prediction markedly worse (2RC:
+  48.8 mV test median; 2RC + hysteresis: 34.1 mV), even though it lowers the HPPC
+  residual. It settles on a large, slow branch (R2 43–61 mΩ, τ2 120–160 s). That
+  branch is constrained mainly by the long low-current discharge steps and relaxations
+  of the HPPC test, and it over-predicts the voltage drop on high-power drive cycles.
+
+![SOC-dependent 1RC parameters](../images/lg_hg2_soc_parameters.png)
+
+### Diagnostic: calibrating on a drive cycle
+
+Calibrated on the Mixed1 tuning cycle instead of HPPC, a 2RC model predicts the test
+cycles with a median RMSE of 18.8 mV (US06: 16.2 mV), but its parameters are not
+physical: R2 reaches its 1 Ω upper bound with τ2 ≈ 147,000 s (about 41 h). An RC
+branch that slow acts as a series capacitor, i.e. a voltage term proportional to
+charge throughput. In effect it corrects the OCV slope or capacity for drive-cycle
+operation; it does not describe relaxation. A single-RC model calibrated on the same
+cycle does the same (τ1 ≈ 9,800 s). This calibration is therefore reported only as a
+diagnostic. It indicates that part of the remaining error comes from the C/20
+pseudo-OCV and capacity as used under dynamic load, not only from the circuit
+dynamics.
+
+### Next steps indicated by these results
+
+- **Current-dependent (non-linear) resistance**: the US06 residual still oscillates
+  with the high-current segments.
+- **OCV and capacity under dynamic load**: the drive-cycle diagnostic points to a
+  systematic OCV-slope or capacity mismatch, especially below 20 % SOC.
+- **Temperature**: repeating the analysis at the other five temperatures will show how
+  strongly the parameters depend on it.

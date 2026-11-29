@@ -2,12 +2,14 @@ r"""Estimation of SOC-dependent Thevenin parameters (look-up tables over SOC).
 
 Method
 ------
-R0, R1 and C1 are represented by their values at user-chosen SOC breakpoints and
-interpolated linearly in between (:class:`~celltwin.models.SOCDependentParameters`).
+Circuit elements (R0, R1, C1 and, with a second branch, R2, C2) are represented by their
+values at user-chosen SOC breakpoints and interpolated linearly in between
+(:class:`~celltwin.models.SOCDependentParameters`).
 The breakpoint values are estimated jointly by bounded nonlinear least squares on
 terminal voltage, in log space, exactly as for the constant-parameter fit
-(:mod:`celltwin.estimation.parameter_fitting`). Capacity, OCV curve and initial SOC are
-known inputs.
+(:mod:`celltwin.estimation.parameter_fitting`). Hysteresis parameters (M, GAMMA), if
+present, are estimated as scalars together with the tables. Capacity, OCV curve, initial
+SOC and initial hysteresis state are known inputs.
 
 * **Identifiability depends on excitation at each SOC.** A breakpoint is informed only
   by data whose SOC lies in the neighbouring intervals, and its R1/C1 only by current
@@ -35,7 +37,8 @@ Uncertainty and identifiability diagnostics are computed from the Jacobian of th
 *data* residuals only (penalty rows excluded). They carry the same caveats as for the
 constant fit: they assume i.i.d. residuals and a correct model.
 
-Interpretation caution: with a single RC branch and no hysteresis, SOC-dependent
+Interpretation caution: if the model structure lacks a mechanism (e.g. a single RC
+branch without hysteresis), SOC-dependent
 parameters can partly absorb errors in the OCV curve or unmodelled slow dynamics,
 especially at low SOC. Treat the tables as effective model parameters and judge them
 by prediction on independent data.
@@ -54,6 +57,7 @@ from celltwin.estimation.metrics import compute_error_metrics
 from celltwin.estimation.parameter_fitting import (
     DEFAULT_BOUNDS,
     FitResult,
+    _check_branch_order,
     _diagnose,
     fit_thevenin,
 )
@@ -64,18 +68,25 @@ from celltwin.exceptions import (
     ParameterError,
 )
 from celltwin.models.electrical import (
+    CIRCUIT_SYMBOLS,
+    HYSTERESIS_SYMBOLS,
     CircuitParameters,
     CurrentInterpolation,
     SOCDependentParameters,
     TheveninModel,
     TheveninParameters,
+    integrate_hysteresis,
     integrate_polarization,
     integrate_soc_change,
 )
 from celltwin.models.ocv import OCVCurve
 from celltwin.utils.arrays import validate_time_current
 
-SOC_DEPENDENT_SYMBOLS: tuple[str, ...] = ("R0", "R1", "C1")
+SOC_DEPENDENT_SYMBOLS: tuple[str, ...] = CIRCUIT_SYMBOLS
+"""Circuit elements that can be tabulated over SOC (R0, R1, C1, R2, C2)."""
+
+SCALAR_SYMBOLS: tuple[str, ...] = HYSTERESIS_SYMBOLS
+"""Hysteresis parameters, always estimated as scalars (M, GAMMA)."""
 
 
 def breakpoint_name(symbol: str, soc: float) -> str:
@@ -112,7 +123,7 @@ def fit_thevenin_soc_dependent(
     *,
     initial_soc: float,
     initial_soc_source: str = "user",
-    parameters: Sequence[str] = SOC_DEPENDENT_SYMBOLS,
+    parameters: Sequence[str] = ("R0", "R1", "C1"),
     initial_guess: CircuitParameters | None = None,
     bounds: Mapping[str, tuple[float, float]] | None = None,
     smoothing_v: float = 0.0,
@@ -120,8 +131,9 @@ def fit_thevenin_soc_dependent(
     max_nfev: int | None = None,
     tolerance: float = 1e-8,
     rest_threshold_a: float = 1e-3,
+    initial_hysteresis: float = 0.0,
 ) -> FitResult:
-    """Estimate R0, R1 and/or C1 as functions of SOC.
+    """Estimate circuit elements as functions of SOC (and hysteresis as scalars).
 
     Parameters
     ----------
@@ -137,30 +149,34 @@ def fit_thevenin_soc_dependent(
     initial_soc_source
         Provenance label stored in the result.
     parameters
-        Symbols tabulated and estimated: any subset of ``("R0", "R1", "C1")``. The
-        others are held fixed at the initial-guess table.
+        Symbols to estimate. Circuit elements (``"R0"``, ``"R1"``, ``"C1"``, ``"R2"``,
+        ``"C2"``) are tabulated over SOC; hysteresis parameters (``"M"``, ``"GAMMA"``)
+        are estimated as scalars. Everything else is held at the initial guess.
     initial_guess
-        Starting values. ``None`` runs a constant-parameter fit first;
-        :class:`TheveninParameters` is broadcast to all breakpoints;
-        :class:`SOCDependentParameters` is resampled onto ``soc_breakpoints``.
+        Starting values and model structure. ``None`` runs a constant-parameter fit of
+        the structure implied by ``parameters`` (a second RC branch if R2/C2 are
+        listed, hysteresis if M/GAMMA are listed). :class:`TheveninParameters` is
+        broadcast to all breakpoints; :class:`SOCDependentParameters` is resampled.
     bounds
-        ``{symbol: (lower, upper)}`` applied to every breakpoint; defaults to
-        :data:`~celltwin.estimation.DEFAULT_BOUNDS`.
+        ``{symbol: (lower, upper)}`` applied to every breakpoint (or the scalar);
+        defaults to :data:`~celltwin.estimation.DEFAULT_BOUNDS`.
     smoothing_v
         RMS-voltage-equivalent weight [V] of the second-difference penalty on
-        ln(parameter), independent of record length (0 = none); see module docs.
+        ln(parameter) for each table, independent of record length (0 = none).
     current_interpolation
         ``"zoh"`` or ``"linear"``.
     max_nfev, tolerance
         Optimizer settings (:func:`scipy.optimize.least_squares`).
     rest_threshold_a
         Passed to the initializing constant-parameter fit.
+    initial_hysteresis
+        Hysteresis state at the first sample in [-1, 1] (used only with hysteresis).
 
     Returns
     -------
     FitResult
-        ``parameters`` is a :class:`SOCDependentParameters`; ``estimates`` are keyed by
-        breakpoint name (e.g. ``"R1@0.5"``).
+        ``parameters`` is a :class:`SOCDependentParameters`; table estimates are keyed
+        by breakpoint name (e.g. ``"R1@0.5"``), scalar estimates by symbol.
     """
     time, current = validate_time_current(time_s, current_a)
     voltage = np.asarray(voltage_v, dtype=float)
@@ -171,22 +187,25 @@ def fit_thevenin_soc_dependent(
     symbols = tuple(parameters)
     if not symbols or len(set(symbols)) != len(symbols):
         raise ParameterError("parameters must be a non-empty set of unique symbols.")
-    unknown = [s for s in symbols if s not in SOC_DEPENDENT_SYMBOLS]
+    allowed = SOC_DEPENDENT_SYMBOLS + SCALAR_SYMBOLS
+    unknown = [s for s in symbols if s not in allowed]
     if unknown:
         raise ParameterError(
-            f"Unknown parameter(s) {unknown}; SOC-dependent fitting supports "
-            f"{list(SOC_DEPENDENT_SYMBOLS)} (initial SOC must be supplied)."
+            f"Unknown parameter(s) {unknown}; SOC-dependent fitting supports {list(allowed)} "
+            "(initial SOC must be supplied)."
         )
     if not np.isfinite(smoothing_v) or smoothing_v < 0:
         raise ParameterError("smoothing_v must be non-negative.")
     if not np.isfinite(initial_soc) or not 0.0 <= initial_soc <= 1.0:
         raise ParameterError("initial_soc must lie in [0, 1].")
+    if not np.isfinite(initial_hysteresis) or not -1.0 <= initial_hysteresis <= 1.0:
+        raise ParameterError("initial_hysteresis must lie in [-1, 1].")
     breakpoints = np.asarray(soc_breakpoints, dtype=float)
     n_breakpoints = breakpoints.size
 
-    all_bounds = {s: DEFAULT_BOUNDS[s] for s in SOC_DEPENDENT_SYMBOLS}
+    all_bounds = {s: DEFAULT_BOUNDS[s] for s in allowed}
     for key, pair in (bounds or {}).items():
-        if key not in SOC_DEPENDENT_SYMBOLS:
+        if key not in allowed:
             raise ParameterError(f"Unknown parameter {key!r} in bounds.")
         all_bounds[key] = (float(pair[0]), float(pair[1]))
     for symbol in symbols:
@@ -194,9 +213,11 @@ def fit_thevenin_soc_dependent(
         if not 0 < low < high:
             raise ParameterError(f"Bounds of {symbol} must satisfy 0 < lower < upper.")
 
+    table_symbols = tuple(s for s in symbols if s in SOC_DEPENDENT_SYMBOLS)
+    scalar_symbols = tuple(s for s in symbols if s in SCALAR_SYMBOLS)
     valid = np.isfinite(voltage)
     n_data = int(valid.sum())
-    n_params = len(symbols) * n_breakpoints
+    n_params = len(table_symbols) * n_breakpoints + len(scalar_symbols)
     if n_data <= n_params:
         raise ParameterError(f"Only {n_data} finite voltage samples for {n_params} parameters.")
     if not valid.all():
@@ -217,6 +238,11 @@ def fit_thevenin_soc_dependent(
 
     notes: list[str] = []
     if initial_guess is None:
+        structure = ["R0", "R1", "C1"]
+        if set(symbols) & {"R2", "C2"}:
+            structure += ["R2", "C2"]
+        if set(symbols) & {"M", "GAMMA"}:
+            structure += ["M", "GAMMA"]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", CellTwinWarning)
             base = fit_thevenin(
@@ -225,12 +251,14 @@ def fit_thevenin_soc_dependent(
                 voltage,
                 ocv_curve,
                 capacity_ah,
+                parameters=structure,
                 initial_soc=initial_soc,
                 current_interpolation=current_interpolation,
                 rest_threshold_a=rest_threshold_a,
+                initial_hysteresis=initial_hysteresis,
             ).parameters
         start = SOCDependentParameters.from_constant(base, breakpoints)
-        notes.append("initial tables from a constant-parameter fit on the same data")
+        notes.append("initial values from a constant-parameter fit on the same data")
         user_guess = False
     elif isinstance(initial_guess, TheveninParameters):
         start = SOCDependentParameters.from_constant(initial_guess, breakpoints)
@@ -243,20 +271,44 @@ def fit_thevenin_soc_dependent(
             "initial_guess must be TheveninParameters, SOCDependentParameters or None."
         )
     start = start.with_values(capacity_ah=capacity_ah)
+    missing = [s for s in symbols if s not in start.symbols]
+    if missing:
+        raise ParameterError(
+            f"initial_guess has no value for {missing}; include the element in the guess "
+            "(or pass initial_guess=None)."
+        )
+    has_rc2 = start.n_rc == 2
+    has_hysteresis = start.has_hysteresis
 
-    tables = {s: start.get(s) for s in SOC_DEPENDENT_SYMBOLS}
+    tables = {s: np.asarray(start.get(s)) for s in SOC_DEPENDENT_SYMBOLS if s in start.symbols}
+    scalars = {s: float(start.get(s)) for s in SCALAR_SYMBOLS if s in start.symbols}  # type: ignore[arg-type]
     for symbol in symbols:
         low, high = all_bounds[symbol]
-        if user_guess and (np.any(tables[symbol] < low) or np.any(tables[symbol] > high)):
+        values_now = tables[symbol] if symbol in tables else np.array([scalars[symbol]])
+        if user_guess and (np.any(values_now < low) or np.any(values_now > high)):
             raise ParameterError(
                 f"Initial guess for {symbol} lies outside its bounds [{low:g}, {high:g}]."
             )
-        tables[symbol] = np.clip(tables[symbol], low, high)
+        if symbol in tables:
+            tables[symbol] = np.clip(tables[symbol], low, high)
+        else:
+            scalars[symbol] = float(np.clip(scalars[symbol], low, high))
 
-    names = tuple(breakpoint_name(s, b) for s in symbols for b in breakpoints)
-    x0 = np.concatenate([np.log(tables[s]) for s in symbols])
-    lower = np.concatenate([np.full(n_breakpoints, np.log(all_bounds[s][0])) for s in symbols])
-    upper = np.concatenate([np.full(n_breakpoints, np.log(all_bounds[s][1])) for s in symbols])
+    names = (
+        tuple(breakpoint_name(s, b) for s in table_symbols for b in breakpoints) + scalar_symbols
+    )
+    x0 = np.concatenate(
+        [np.log(tables[s]) for s in table_symbols] + [np.log([scalars[s]]) for s in scalar_symbols]
+    )
+    lower = np.concatenate(
+        [np.full(n_breakpoints, np.log(all_bounds[s][0])) for s in table_symbols]
+        + [np.log([all_bounds[s][0]]) for s in scalar_symbols]
+    )
+    upper = np.concatenate(
+        [np.full(n_breakpoints, np.log(all_bounds[s][1])) for s in table_symbols]
+        + [np.log([all_bounds[s][1]]) for s in scalar_symbols]
+    )
+    n_table_values = len(table_symbols) * n_breakpoints
 
     sample_index, sample_weight = _interpolation_weights(soc, breakpoints)
     interval_index, interval_weight = _interpolation_weights(
@@ -265,30 +317,77 @@ def fit_thevenin_soc_dependent(
     second_difference = _second_difference_matrix(n_breakpoints)
     penalty_weight = smoothing_v * np.sqrt(n_data)  # makes smoothing_v an RMS-voltage scale
     measured = voltage[valid]
+    fixed_state = (
+        integrate_hysteresis(
+            time,
+            current,
+            capacity_ah,
+            scalars["GAMMA"],
+            initial_hysteresis,
+            current_interpolation,
+        )
+        if has_hysteresis and "GAMMA" not in scalar_symbols
+        else None
+    )
 
-    def tables_of(x: NDArray[np.float64]) -> dict[str, NDArray[np.float64]]:
-        result = dict(tables)
-        for k, symbol in enumerate(symbols):
-            result[symbol] = np.exp(x[k * n_breakpoints : (k + 1) * n_breakpoints])
-        return result
+    def unpack(
+        x: NDArray[np.float64],
+    ) -> tuple[dict[str, NDArray[np.float64]], dict[str, float]]:
+        t, sc = dict(tables), dict(scalars)
+        for k, symbol in enumerate(table_symbols):
+            t[symbol] = np.exp(x[k * n_breakpoints : (k + 1) * n_breakpoints])
+        for k, symbol in enumerate(scalar_symbols):
+            sc[symbol] = float(np.exp(x[n_table_values + k]))
+        return t, sc
 
     def lerp(table, index, weight):  # type: ignore[no-untyped-def]
         return table[index] * (1.0 - weight) + table[index + 1] * weight
 
-    def predict(t: Mapping[str, NDArray[np.float64]]) -> NDArray[np.float64]:
+    def predict(
+        t: Mapping[str, NDArray[np.float64]], sc: Mapping[str, float]
+    ) -> NDArray[np.float64]:
         r0 = lerp(t["R0"], sample_index, sample_weight)
-        r1 = lerp(t["R1"], interval_index, interval_weight)
-        c1 = lerp(t["C1"], interval_index, interval_weight)
-        polarization = integrate_polarization(time, current, r1, c1, 0.0, current_interpolation)
-        return ocv - current * r0 - polarization
+        polarization = integrate_polarization(
+            time,
+            current,
+            lerp(t["R1"], interval_index, interval_weight),
+            lerp(t["C1"], interval_index, interval_weight),
+            0.0,
+            current_interpolation,
+        )
+        if has_rc2:
+            polarization = polarization + integrate_polarization(
+                time,
+                current,
+                lerp(t["R2"], interval_index, interval_weight),
+                lerp(t["C2"], interval_index, interval_weight),
+                0.0,
+                current_interpolation,
+            )
+        model_voltage = ocv - current * r0 - polarization
+        if has_hysteresis:
+            state = (
+                fixed_state
+                if fixed_state is not None
+                else integrate_hysteresis(
+                    time,
+                    current,
+                    capacity_ah,
+                    sc["GAMMA"],
+                    initial_hysteresis,
+                    current_interpolation,
+                )
+            )
+            model_voltage = model_voltage + sc["M"] * state
+        return model_voltage
 
     def residuals(x: NDArray[np.float64]) -> NDArray[np.float64]:
-        data = predict(tables_of(x))[valid] - measured
-        if smoothing_v > 0 and second_difference.size:
+        data = predict(*unpack(x))[valid] - measured
+        if smoothing_v > 0 and second_difference.size and table_symbols:
             penalty = [
                 penalty_weight
                 * (second_difference @ x[k * n_breakpoints : (k + 1) * n_breakpoints])
-                for k in range(len(symbols))
+                for k in range(len(table_symbols))
             ]
             return np.concatenate([data, *penalty])
         return data
@@ -311,21 +410,35 @@ def fit_thevenin_soc_dependent(
     if smoothing_v > 0:
         notes.append(f"smoothness penalty {smoothing_v:g} V on second differences of ln(p)")
 
-    final = tables_of(solution.x)
+    final_tables, final_scalars = unpack(solution.x)
     fitted = SOCDependentParameters(
-        breakpoints, final["R0"], final["R1"], final["C1"], capacity_ah=capacity_ah
+        breakpoints,
+        final_tables["R0"],
+        final_tables["R1"],
+        final_tables["C1"],
+        capacity_ah=capacity_ah,
+        r2_ohm=final_tables.get("R2"),
+        c2_farad=final_tables.get("C2"),
+        hysteresis_v=final_scalars.get("M"),
+        hysteresis_rate=final_scalars.get("GAMMA"),
     )
-    values = {
-        breakpoint_name(s, b): float(v)
-        for s in symbols
-        for b, v in zip(breakpoints, final[s], strict=True)
+
+    def by_name(t: Mapping[str, NDArray[np.float64]], sc: Mapping[str, float]) -> dict[str, float]:
+        out = {
+            breakpoint_name(s, b): float(v)
+            for s in table_symbols
+            for b, v in zip(breakpoints, t[s], strict=True)
+        }
+        out.update({s: float(sc[s]) for s in scalar_symbols})
+        return out
+
+    bounds_by_name = {
+        breakpoint_name(s, b): all_bounds[s] for s in table_symbols for b in breakpoints
     }
-    initial = {
-        breakpoint_name(s, b): float(v)
-        for s in symbols
-        for b, v in zip(breakpoints, tables[s], strict=True)
-    }
-    bounds_by_name = {breakpoint_name(s, b): all_bounds[s] for s in symbols for b in breakpoints}
+    bounds_by_name.update({s: all_bounds[s] for s in scalar_symbols})
+    taus: list[NDArray[np.float64]] = [fitted.tau1_s]
+    if fitted.tau2_s is not None:
+        taus.append(fitted.tau2_s)
     estimates, diagnostics = _diagnose(
         names=names,
         x=solution.x,
@@ -333,34 +446,40 @@ def fit_thevenin_soc_dependent(
         residual=np.asarray(solution.fun)[:n_data],
         lower=lower,
         upper=upper,
-        values=values,
-        initial=initial,
+        values=by_name(final_tables, final_scalars),
+        initial=by_name(tables, scalars),
         bounds=bounds_by_name,
         time=time,
         log_names=frozenset(names),
-        tau_s=fitted.tau1_s if ("R1" in symbols or "C1" in symbols) else None,
+        tau_s=np.concatenate(taus) if set(table_symbols) & {"R1", "C1", "R2", "C2"} else None,
     )
+    if has_rc2:
+        _check_branch_order(fitted.tau1_s, fitted.tau2_s, diagnostics)
     for text in diagnostics.warnings:
         warnings.warn(text, IdentifiabilityWarning, stacklevel=2)
 
     simulation = TheveninModel(
         fitted, ocv_curve, current_interpolation=current_interpolation
-    ).simulate(time, current, initial_soc, on_limit="ignore")
+    ).simulate(
+        time, current, initial_soc, on_limit="ignore", initial_hysteresis=initial_hysteresis
+    )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DataQualityWarning)
         metrics = compute_error_metrics(voltage, simulation.terminal_voltage_v)
 
+    fixed: dict[str, float] = {
+        breakpoint_name(s, b): float(v)
+        for s in SOC_DEPENDENT_SYMBOLS
+        if s in final_tables and s not in table_symbols
+        for b, v in zip(breakpoints, final_tables[s], strict=True)
+    }
+    fixed.update({s: v for s, v in final_scalars.items() if s not in scalar_symbols})
     return FitResult(
         parameters=fitted,
         initial_soc=float(initial_soc),
         initial_soc_source=initial_soc_source,
         estimates=estimates,
-        fixed_parameters={
-            breakpoint_name(s, b): float(v)
-            for s in SOC_DEPENDENT_SYMBOLS
-            if s not in symbols
-            for b, v in zip(breakpoints, final[s], strict=True)
-        },
+        fixed_parameters=fixed,
         metrics=metrics,
         diagnostics=diagnostics,
         simulation=simulation,
@@ -372,4 +491,5 @@ def fit_thevenin_soc_dependent(
         optimality=float(solution.optimality),
         current_interpolation=current_interpolation,
         notes=notes,
+        initial_hysteresis=float(initial_hysteresis),
     )

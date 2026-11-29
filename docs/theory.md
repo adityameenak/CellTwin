@@ -89,6 +89,45 @@ a_k = e^{-\Delta t_k / (R_1(\bar s_k) C_1(\bar s_k))},\qquad
 This is second-order accurate in the SOC change per step (verified by a convergence
 test) and remains unconditionally stable. R0 is evaluated at each sample's SOC.
 
+## Second RC branch and hysteresis
+
+**Second RC branch.** An optional second branch (R2, C2) is added in series:
+
+\[
+V = \mathrm{OCV}(\mathrm{SOC}) + M h - I R_0 - V_{p1} - V_{p2},
+\qquad \frac{dV_{p2}}{dt} = -\frac{V_{p2}}{R_2 C_2} + \frac{I}{C_2}
+\]
+
+Each branch is integrated exactly as above. Typically \(\tau_2 = R_2 C_2\) is much
+longer than \(\tau_1\) and represents slower, diffusion-dominated relaxation. The two
+branches are mathematically interchangeable. CellTwin starts the fit with
+\(\tau_1 \approx 10\) s and \(\tau_2 \approx 600\) s, and notes when the "first"
+branch ends up slower.
+
+**One-state hysteresis** (Plett, 2015). A dimensionless state \(h \in [-1, 1]\) evolves
+with charge throughput:
+
+\[
+\frac{dh}{dt} = -\gamma \frac{|I|}{3600\,Q}\big(h + \operatorname{sign}(I)\big)
+\]
+
+Discharge drives \(h \to -1\), charge drives \(h \to +1\), and rest leaves \(h\)
+unchanged. The equilibrium voltage is \(\mathrm{OCV} + M h\), so the OCV curve should
+be the **average** of the charge and discharge equilibrium branches. The C/20 average
+from `pseudo_ocv_from_low_rate_test` is exactly that. Over an interval with charge
+throughput \(\Delta q = |I|\Delta t/(3600 Q)\) the exact update is
+
+\[
+h_{k+1} = e^{-\gamma\Delta q} h_k - \big(1 - e^{-\gamma\Delta q}\big)\operatorname{sign}(I_k)
+\]
+
+| Parameter | Unit | Meaning |
+|---|---|---|
+| \(R_2, C_2\) | Ω, F | Second (usually slow) polarization branch; \(\tau_2 = R_2 C_2\) |
+| \(M\) | V | Hysteresis magnitude: half the fully developed charge/discharge equilibrium gap |
+| \(\gamma\) | – | Hysteresis rate: one e-fold change of \(h\) per \(1/\gamma\) of SOC throughput |
+| \(h_0\) | – | Initial hysteresis state: +1 after a full charge, −1 after a long discharge |
+
 ## Operating limits
 
 `OperatingLimits` defines voltage and SOC windows. When a simulation leaves the window,
@@ -103,8 +142,8 @@ curve is never extrapolated.
 |---|---|---|
 | Isothermal; parameters independent of temperature | Parameters valid only near the calibration temperature (CellTwin warns on > 5 °C mismatch) | Lumped thermal model, temperature-dependent parameters |
 | Parameters independent of current (and of SOC unless tabulated) | Errors grow at SOC extremes and high rates where kinetics are nonlinear | SOC tables available; temperature and current dependence planned |
-| Single RC branch | Long diffusion tails (minutes to hours) are approximated poorly | 2RC / fractional elements |
-| No hysteresis | Systematic charge/discharge OCV offset (significant for LFP and silicon anodes) | Hysteresis state |
+| One or two RC branches | Long diffusion tails are approximated by at most two time constants | Fractional elements |
+| One-state hysteresis with constant M and γ (optional) | No SOC dependence of the hysteresis magnitude, no instantaneous hysteresis | SOC-dependent M |
 | Fixed capacity, Coulombic efficiency 1 | No ageing within a simulation | Degradation models |
 | Calibration starts relaxed (\(V_p(t_0) = 0\)) | A non-relaxed start biases estimates | Fit \(V_p(t_0)\) |
 

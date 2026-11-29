@@ -12,6 +12,7 @@ from celltwin.estimation.parameter_fitting import (
     soc_from_rest_voltage,
 )
 from celltwin.estimation.soc_dependent_fitting import (
+    SCALAR_SYMBOLS,
     SOC_DEPENDENT_SYMBOLS,
     breakpoint_name,
     fit_thevenin_soc_dependent,
@@ -20,6 +21,7 @@ from celltwin.estimation.soc_dependent_fitting import (
 __all__ = [
     "DEFAULT_BOUNDS",
     "FITTABLE_PARAMETERS",
+    "SCALAR_SYMBOLS",
     "SOC_DEPENDENT_SYMBOLS",
     "ErrorMetrics",
     "FitResult",
