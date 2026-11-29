@@ -3,6 +3,8 @@
 from celltwin.visualization.plots import (
     COLORS,
     DEFAULT_STYLE,
+    SEQUENTIAL_BLUES,
+    SERIES_COLORS,
     plot_capacity_vs_cycle,
     plot_ocv_curve,
     plot_residuals,
@@ -16,6 +18,8 @@ from celltwin.visualization.plots import (
 __all__ = [
     "COLORS",
     "DEFAULT_STYLE",
+    "SEQUENTIAL_BLUES",
+    "SERIES_COLORS",
     "plot_capacity_vs_cycle",
     "plot_ocv_curve",
     "plot_residuals",

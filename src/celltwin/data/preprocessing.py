@@ -21,6 +21,7 @@ Conventions
 from __future__ import annotations
 
 import warnings
+from dataclasses import dataclass
 from enum import IntEnum
 from typing import Literal
 
@@ -144,6 +145,71 @@ def cumulative_throughput_ah(
     discharge = _cumulative_integral(time, np.clip(current, 0.0, None), method)
     charge = _cumulative_integral(time, np.clip(-current, 0.0, None), method)
     return discharge / SECONDS_PER_HOUR, charge / SECONDS_PER_HOUR
+
+
+@dataclass(frozen=True)
+class CutoffCapacity:
+    """Discharge capacity accumulated until a voltage cut-off.
+
+    Attributes
+    ----------
+    capacity_ah
+        Integrated discharge throughput [Ah] from the first sample up to and including
+        ``end_index``.
+    end_index
+        Index of the first loaded sample below the cut-off, or the last sample if the
+        cut-off was never reached.
+    reached_cutoff
+        Whether the voltage fell below the cut-off while discharging.
+    """
+
+    capacity_ah: float
+    end_index: int
+    reached_cutoff: bool
+
+
+def discharge_capacity_to_cutoff(
+    time_s: ArrayLike,
+    current_a: ArrayLike,
+    voltage_v: ArrayLike,
+    cutoff_v: float,
+    *,
+    rest_threshold_a: float = DEFAULT_REST_THRESHOLD_A,
+    method: IntegrationMethod = "trapezoid",
+) -> CutoffCapacity:
+    """Discharge capacity until the terminal voltage first falls below ``cutoff_v``.
+
+    Only samples under discharge load (``I > rest_threshold_a``) can trigger the
+    cut-off, so voltage recovery during rests is ignored. The sample that crosses the
+    cut-off is included. If the cut-off is never reached, the whole record is integrated
+    and ``reached_cutoff`` is False. This allows capacities to be compared at a common
+    voltage cut-off even when cells were discharged to different end voltages.
+
+    Parameters
+    ----------
+    time_s, current_a, method
+        See :func:`cumulative_throughput_ah`. Current is positive during discharge.
+    voltage_v
+        Terminal voltage [V]. Missing values never trigger the cut-off.
+    cutoff_v
+        Cut-off voltage [V].
+    rest_threshold_a
+        Current magnitude [A] at or below which a sample counts as rest.
+
+    Returns
+    -------
+    CutoffCapacity
+    """
+    time, current = validate_time_current(time_s, current_a)
+    voltage = np.asarray(voltage_v, dtype=float)
+    if voltage.shape != time.shape:
+        raise ValueError("voltage_v must have the same length as time_s.")
+    discharge, _ = cumulative_throughput_ah(time, current, method)
+    with np.errstate(invalid="ignore"):
+        crossings = np.flatnonzero((voltage < cutoff_v) & (current > rest_threshold_a))
+    reached = bool(crossings.size)
+    end = int(crossings[0]) if reached else time.size - 1
+    return CutoffCapacity(capacity_ah=float(discharge[end]), end_index=end, reached_cutoff=reached)
 
 
 def coulomb_count_soc(

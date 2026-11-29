@@ -84,6 +84,12 @@ Two quadrature rules are available. `"trapezoid"` (default) assumes current vari
 linearly between samples. `"zoh"` assumes each sample's current is held until the next
 sample, which matches the model's default discretization.
 
+## Public dataset adapters
+
+| Dataset | Module | Documentation |
+|---|---|---|
+| NASA PCoE Li-ion Battery Data Set | `celltwin.data.adapters.nasa` | [NASA PCoE battery data](datasets/nasa.md) |
+
 ## Writing an adapter for a public dataset
 
 An adapter for a specific dataset should read its native format, then either build a

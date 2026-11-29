@@ -9,12 +9,14 @@ from celltwin.data.dataset import (
 )
 from celltwin.data.loader import ColumnMapping, from_dataframe, load_csv
 from celltwin.data.preprocessing import (
+    CutoffCapacity,
     OperatingMode,
     annotate_cycling_data,
     coulomb_count_soc,
     cumulative_charge_ah,
     cumulative_throughput_ah,
     cycle_statistics,
+    discharge_capacity_to_cutoff,
     identify_operating_mode,
     label_steps,
     remove_exact_duplicate_rows,
@@ -32,6 +34,7 @@ __all__ = [
     "OPTIONAL_COLUMNS",
     "REQUIRED_COLUMNS",
     "ColumnMapping",
+    "CutoffCapacity",
     "CyclingData",
     "OperatingMode",
     "Severity",
@@ -42,6 +45,7 @@ __all__ = [
     "cumulative_charge_ah",
     "cumulative_throughput_ah",
     "cycle_statistics",
+    "discharge_capacity_to_cutoff",
     "from_dataframe",
     "identify_operating_mode",
     "label_steps",

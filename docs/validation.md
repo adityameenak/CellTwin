@@ -40,6 +40,7 @@ Reference files are in `datasets/synthetic/` (see the README there).
 | Identifiability | Coarse constant-current data trigger correlation, sensitivity and sampling warnings; zero current gives rank deficiency; estimates on bounds are flagged |
 | Data | Unit conversion, column mapping, sign flip, datetime parsing, missing/duplicate/non-monotonic detection, no filling or dropping |
 | Workflow | Full CSV-based calibration and validation; warnings on calibration-data reuse and temperature mismatch |
+| NASA adapter | Struct-array parsing, date vectors, sign conversion, NASA capacity convention, complex EIS fits, missing values, malformed files (synthetic format fixture); real-file regression tests when data are present |
 
 Run them with `pytest`.
 
@@ -57,7 +58,27 @@ Run them with `pytest`.
 These numbers verify the implementation on synthetic data. They are not performance
 claims for real cells.
 
-## Planned experimental validation
+## Experimental data
 
-Validation against independently sourced, publicly available datasets (e.g. NASA,
-CALCE, Oxford battery datasets), with each licence checked, is the next milestone.
+### NASA PCoE Battery Data Set: data pipeline (done)
+
+On the [NASA PCoE Battery Data Set](datasets/nasa.md), CellTwin's import, sign
+conversion and trapezoidal Coulomb counting reproduce NASA's independently computed
+discharge `Capacity` values (capacity to 2.7 V):
+
+- median relative difference ≤ 1e-6 for every battery except the square-wave cells
+  25–28 (≤ 1.2e-4);
+- 2,880 discharges of 34 batteries;
+- regression-tested on batteries 5, 6, 7 and 18 (maximum ≤ 1.2e-5) when the files are
+  present locally.
+
+This is the first check of CellTwin on experimental data. It covers data handling and
+capacity analysis only.
+
+### Equivalent-circuit model (pending)
+
+The NASA data cannot validate the Thevenin model. They contain no OCV
+characterization, and their 9–19 s sampling does not resolve RC time constants, even
+for the square-wave discharges of batteries 25–28. ECM validation requires a public
+dataset with OCV tests and fast-sampled dynamic or pulse profiles, with its licence
+checked.

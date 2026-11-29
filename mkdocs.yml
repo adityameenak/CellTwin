@@ -20,6 +20,8 @@ nav:
   - Home: index.md
   - Getting started: getting-started.md
   - Data format: data-format.md
+  - Datasets:
+      - NASA PCoE battery data: datasets/nasa.md
   - Model theory: theory.md
   - Parameter estimation: parameter-estimation.md
   - Scientific validation: validation.md
