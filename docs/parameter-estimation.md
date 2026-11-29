@@ -114,6 +114,26 @@ a constant-parameter fit on the same data provides the starting table.
   tuning data that are separate from the data used to report accuracy. The LG HG2
   example does this: it selects on four drive cycles and reports on seven others.
 
+## Second RC branch and hysteresis
+
+`fit_thevenin` accepts `R2`, `C2`, `M` and `GAMMA` in addition to `R0`, `R1`, `C1` and
+`SOC0`. The model structure follows from the symbols that are estimated or supplied in
+`initial_guess`: a second branch if `R2`/`C2` appear, hysteresis if `M`/`GAMMA`
+appear. Every symbol of an active element must be either estimated or supplied. In the
+SOC-dependent fit, circuit elements are tabulated and `M`/`GAMMA` are estimated as
+scalars.
+
+- **Initial hysteresis state.** Pass `initial_hysteresis` (+1 after a full charge, −1
+  after a long discharge). A wrong \(h_0\) biases M and γ.
+- **Identifiability.** M and γ need data that move the state, i.e. substantial charge
+  and discharge throughput. τ2 needs relaxations lasting several τ2. A slow branch
+  whose τ2 exceeds the record length acts as a series capacitor, which is a
+  charge-proportional voltage term, and can absorb OCV or capacity errors. CellTwin
+  flags such estimates when they reach a bound or when τ exceeds half the record.
+- **Branch labels.** The two RC branches are interchangeable. If branch 1 ends up
+  slower than branch 2, CellTwin notes it. In SOC tables, crossing time constants
+  indicate that the branches are not separately identifiable.
+
 ## Calibration vs validation
 
 `FitResult.metrics` measure **goodness of fit** on the calibration data. Predictive

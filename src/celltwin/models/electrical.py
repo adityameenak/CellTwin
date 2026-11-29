@@ -1,4 +1,4 @@
-r"""First-order Thevenin (1RC) equivalent-circuit model of a lithium-ion cell.
+r"""Thevenin equivalent-circuit model of a lithium-ion cell (1RC or 2RC, optional hysteresis).
 
 Circuit
 -------
@@ -58,15 +58,36 @@ SOC, and the exact RC update above is applied with those values. This is
 second-order accurate in the SOC change per step, which is tiny for any realistic
 sampling, and it keeps unconditional stability. R0 is evaluated at each sample's SOC.
 
+Second RC branch and hysteresis
+-------------------------------
+Optionally a second RC branch (R2, C2) is added in series, typically with a longer
+time constant to represent slow, diffusion-dominated relaxation. Each branch is
+integrated exactly as above and the terminal voltage subtracts both:
+:math:`V = \mathrm{OCV} + M h - I R_0 - V_{p1} - V_{p2}`.
+
+Optional hysteresis follows the one-state model of Plett (2015). A state
+:math:`h \in [-1, 1]` evolves as
+
+.. math::
+
+    \frac{dh}{dt} = -\gamma \frac{|I|}{3600\,Q}\,\big(h + \operatorname{sign}(I)\big),
+
+so that discharge drives :math:`h \to -1`, charge drives :math:`h \to +1`, and rest
+leaves it unchanged. It adds :math:`M h` to the OCV, which should therefore be the
+average of the charge and discharge equilibrium curves. Over an interval with charge
+throughput :math:`\Delta q = |I|\Delta t/(3600 Q)`, the exact update is
+:math:`h_{k+1} = e^{-\gamma\Delta q} h_k - (1 - e^{-\gamma\Delta q})\operatorname{sign}(I_k)`.
+
 Physical assumptions
 --------------------
 * Isothermal: parameters do not depend on temperature.
-* Parameters are constant (:class:`TheveninParameters`) or depend on SOC only
-  (:class:`SOCDependentParameters`); no dependence on current magnitude or direction,
-  or age.
-* Linear RC dynamics: a single time constant represents charge-transfer and
-  double-layer effects; slow diffusion is only approximated.
-* No hysteresis: the same OCV curve applies to charge and discharge.
+* Parameters are constant (:class:`TheveninParameters`) or circuit elements depend on
+  SOC only (:class:`SOCDependentParameters`); no dependence on current magnitude or
+  direction, or age.
+* Linear RC dynamics: one or two time constants represent charge-transfer,
+  double-layer and diffusion effects.
+* Hysteresis, if enabled, has a constant magnitude M and rate gamma, is symmetric
+  about the OCV curve, and has no instantaneous component.
 * Capacity is fixed, and Coulombic efficiency is 1 in the SOC equation.
 """
 
@@ -88,10 +109,33 @@ from celltwin.utils.units import SECONDS_PER_HOUR
 CurrentInterpolation = Literal["zoh", "linear"]
 LimitAction = Literal["warn", "stop", "raise", "ignore"]
 
-PARAMETER_ATTRIBUTES: dict[str, str] = {"R0": "r0_ohm", "R1": "r1_ohm", "C1": "c1_farad"}
-"""Map from conventional symbols to :class:`TheveninParameters` attribute names."""
+PARAMETER_ATTRIBUTES: dict[str, str] = {
+    "R0": "r0_ohm",
+    "R1": "r1_ohm",
+    "C1": "c1_farad",
+    "R2": "r2_ohm",
+    "C2": "c2_farad",
+    "M": "hysteresis_v",
+    "GAMMA": "hysteresis_rate",
+}
+"""Map from conventional symbols to parameter attribute names."""
 
-PARAMETER_UNITS: dict[str, str] = {"R0": "Ohm", "R1": "Ohm", "C1": "F", "SOC0": "-"}
+PARAMETER_UNITS: dict[str, str] = {
+    "R0": "Ohm",
+    "R1": "Ohm",
+    "C1": "F",
+    "R2": "Ohm",
+    "C2": "F",
+    "M": "V",
+    "GAMMA": "-",
+    "SOC0": "-",
+}
+
+CIRCUIT_SYMBOLS: tuple[str, ...] = ("R0", "R1", "C1", "R2", "C2")
+"""Circuit elements; these can be tabulated over SOC."""
+
+HYSTERESIS_SYMBOLS: tuple[str, ...] = ("M", "GAMMA")
+"""Hysteresis parameters (scalars)."""
 
 
 class CircuitValues(NamedTuple):
@@ -100,11 +144,28 @@ class CircuitValues(NamedTuple):
     r0_ohm: NDArray[np.float64]
     r1_ohm: NDArray[np.float64]
     c1_farad: NDArray[np.float64]
+    r2_ohm: NDArray[np.float64] | None = None
+    c2_farad: NDArray[np.float64] | None = None
+
+
+def _positive_scalar(value: Any, name: str) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ParameterError(f"{name} must be a number; got {value!r}.") from exc
+    if not np.isfinite(number) or number <= 0.0:
+        raise ParameterError(f"{name} must be positive and finite; got {value!r}.")
+    return number
+
+
+def _check_pair(first: Any, second: Any, names: tuple[str, str], element: str) -> None:
+    if (first is None) != (second is None):
+        raise ParameterError(f"{names[0]} and {names[1]} must both be given for the {element}.")
 
 
 @dataclass(frozen=True)
 class TheveninParameters:
-    """Parameters of the first-order Thevenin model.
+    """Parameters of the Thevenin model: one or two RC branches, optional hysteresis.
 
     Attributes
     ----------
@@ -113,63 +174,112 @@ class TheveninParameters:
         collectors, electrodes, electrolyte and contacts; produces the instantaneous
         voltage step when current changes.
     r1_ohm
-        Polarization resistance R1 [Ohm]: lumped charge-transfer and short-time
-        mass-transport resistance; sets the quasi-steady overpotential ``I * R1``.
+        Polarization resistance R1 [Ohm] of the first RC branch: lumped charge-transfer
+        and short-time mass-transport resistance; quasi-steady overpotential ``I * R1``.
     c1_farad
-        Polarization capacitance C1 [F]: lumped double-layer and short-time diffusion
-        dynamics; together with R1 sets the relaxation time constant ``tau1 = R1 * C1``.
+        Polarization capacitance C1 [F] of the first RC branch; ``tau1 = R1 * C1``.
     capacity_ah
         Usable capacity Q [Ah] relating charge throughput to SOC.
+    r2_ohm, c2_farad
+        Optional second RC branch [Ohm, F], typically representing slower
+        (diffusion-dominated) relaxation with ``tau2 = R2 * C2``. Both or neither.
+    hysteresis_v
+        Optional hysteresis magnitude M [V]. With a fully developed hysteresis state
+        the equilibrium voltage is ``OCV + M`` after charging and ``OCV - M`` after
+        discharging, so the OCV curve should be the average of the charge and
+        discharge branches (as produced by
+        :func:`celltwin.estimation.pseudo_ocv_from_low_rate_test`).
+    hysteresis_rate
+        Optional hysteresis rate gamma [-]: the hysteresis state relaxes towards its
+        limit by a factor ``exp(-gamma * |dSOC|)`` per SOC throughput. Both hysteresis
+        parameters or neither.
     """
 
     r0_ohm: float
     r1_ohm: float
     c1_farad: float
     capacity_ah: float
+    r2_ohm: float | None = None
+    c2_farad: float | None = None
+    hysteresis_v: float | None = None
+    hysteresis_rate: float | None = None
 
     def __post_init__(self) -> None:
         for field in fields(self):
             value = getattr(self, field.name)
-            try:
-                value = float(value)
-            except (TypeError, ValueError) as exc:
-                raise ParameterError(f"{field.name} must be a number; got {value!r}.") from exc
-            if not np.isfinite(value) or value <= 0.0:
-                raise ParameterError(f"{field.name} must be positive and finite; got {value!r}.")
-            object.__setattr__(self, field.name, value)
+            if value is None and field.default is None:
+                continue
+            object.__setattr__(self, field.name, _positive_scalar(value, field.name))
+        _check_pair(self.r2_ohm, self.c2_farad, ("r2_ohm", "c2_farad"), "second RC branch")
+        _check_pair(
+            self.hysteresis_v,
+            self.hysteresis_rate,
+            ("hysteresis_v", "hysteresis_rate"),
+            "hysteresis model",
+        )
+
+    @property
+    def n_rc(self) -> int:
+        """Number of RC branches (1 or 2)."""
+        return 1 if self.r2_ohm is None else 2
+
+    @property
+    def has_hysteresis(self) -> bool:
+        """True if the hysteresis model is active."""
+        return self.hysteresis_v is not None
+
+    @property
+    def symbols(self) -> tuple[str, ...]:
+        """Symbols of the parameters present in this model."""
+        return tuple(s for s, a in PARAMETER_ATTRIBUTES.items() if getattr(self, a) is not None)
 
     @property
     def tau1_s(self) -> float:
         """RC time constant ``tau1 = R1 * C1`` [s]."""
         return self.r1_ohm * self.c1_farad
 
-    def to_dict(self) -> dict[str, float]:
+    @property
+    def tau2_s(self) -> float | None:
+        """RC time constant ``tau2 = R2 * C2`` [s], or None without a second branch."""
+        return None if self.r2_ohm is None else self.r2_ohm * self.c2_farad  # type: ignore[operator]
+
+    def to_dict(self) -> dict[str, float | None]:
         """Parameters as a plain dictionary (attribute names as keys)."""
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, values: dict[str, float]) -> TheveninParameters:
+    def from_dict(cls, values: dict[str, Any]) -> TheveninParameters:
         """Build from a dictionary produced by :meth:`to_dict`."""
-        return cls(**{field.name: values[field.name] for field in fields(cls)})
+        return cls(**{f.name: values[f.name] for f in fields(cls) if f.name in values})
 
-    def with_values(self, **changes: float) -> TheveninParameters:
+    def with_values(self, **changes: float | None) -> TheveninParameters:
         """Return a copy with some attributes replaced (validation re-applied)."""
         return replace(self, **changes)
 
     def get(self, symbol: str) -> float:
-        """Return a parameter by its symbol (``"R0"``, ``"R1"`` or ``"C1"``)."""
-        try:
-            return float(getattr(self, PARAMETER_ATTRIBUTES[symbol]))
-        except KeyError:
+        """Return a parameter by its symbol (``"R0"``, ``"R1"``, ``"C1"``, ``"R2"``, ...)."""
+        if symbol not in PARAMETER_ATTRIBUTES:
             raise ParameterError(
                 f"Unknown parameter {symbol!r}; expected one of {list(PARAMETER_ATTRIBUTES)}."
-            ) from None
+            )
+        value = getattr(self, PARAMETER_ATTRIBUTES[symbol])
+        if value is None:
+            raise ParameterError(f"{symbol} is not part of this model.")
+        return float(value)
 
     def at_soc(self, soc: ArrayLike) -> CircuitValues:
         """Element values at the given SOC (constant, broadcast to the shape of ``soc``)."""
         shape = np.shape(soc)
+
+        def full(value: float | None) -> NDArray[np.float64] | None:
+            return None if value is None else np.full(shape, value)
+
         return CircuitValues(
-            np.full(shape, self.r0_ohm), np.full(shape, self.r1_ohm), np.full(shape, self.c1_farad)
+            np.full(shape, self.r0_ohm),
+            np.full(shape, self.r1_ohm),
+            np.full(shape, self.c1_farad),
+            full(self.r2_ohm),
+            full(self.c2_farad),
         )
 
 
@@ -183,11 +293,12 @@ def _readonly(values: ArrayLike, name: str) -> NDArray[np.float64]:
 
 @dataclass(frozen=True, eq=False)
 class SOCDependentParameters:
-    """Thevenin parameters tabulated over state of charge.
+    """Thevenin parameters with circuit elements tabulated over state of charge.
 
-    R0, R1 and C1 are given at common SOC breakpoints and interpolated linearly in
-    between. Outside the breakpoint range the end values are held constant; choose
-    breakpoints that span the SOC range of interest.
+    R0, R1, C1 (and optionally R2, C2) are given at common SOC breakpoints and
+    interpolated linearly in between. Outside the breakpoint range the end values are
+    held constant; choose breakpoints that span the SOC range of interest. Hysteresis
+    parameters, if used, are scalars.
 
     Attributes
     ----------
@@ -198,6 +309,10 @@ class SOCDependentParameters:
         :class:`TheveninParameters` for their physical meaning.
     capacity_ah
         Usable capacity Q [Ah].
+    r2_ohm, c2_farad
+        Optional second-branch tables [Ohm, F]; both or neither.
+    hysteresis_v, hysteresis_rate
+        Optional scalar hysteresis magnitude M [V] and rate gamma [-]; both or neither.
     """
 
     soc_breakpoints: NDArray[np.float64]
@@ -205,6 +320,10 @@ class SOCDependentParameters:
     r1_ohm: NDArray[np.float64]
     c1_farad: NDArray[np.float64]
     capacity_ah: float
+    r2_ohm: NDArray[np.float64] | None = None
+    c2_farad: NDArray[np.float64] | None = None
+    hysteresis_v: float | None = None
+    hysteresis_rate: float | None = None
 
     def __post_init__(self) -> None:
         soc = _readonly(self.soc_breakpoints, "soc_breakpoints")
@@ -215,7 +334,16 @@ class SOCDependentParameters:
         if np.any(np.diff(soc) <= 0.0):
             raise ParameterError("SOC breakpoints must be strictly increasing.")
         object.__setattr__(self, "soc_breakpoints", soc)
-        for name in ("r0_ohm", "r1_ohm", "c1_farad"):
+        _check_pair(self.r2_ohm, self.c2_farad, ("r2_ohm", "c2_farad"), "second RC branch")
+        _check_pair(
+            self.hysteresis_v,
+            self.hysteresis_rate,
+            ("hysteresis_v", "hysteresis_rate"),
+            "hysteresis model",
+        )
+        for name in ("r0_ohm", "r1_ohm", "c1_farad", "r2_ohm", "c2_farad"):
+            if getattr(self, name) is None:
+                continue
             values = _readonly(getattr(self, name), name)
             if values.shape != soc.shape:
                 raise ParameterError(
@@ -224,10 +352,10 @@ class SOCDependentParameters:
             if not np.all(np.isfinite(values)) or np.any(values <= 0.0):
                 raise ParameterError(f"{name} values must be positive and finite.")
             object.__setattr__(self, name, values)
-        capacity = float(self.capacity_ah)
-        if not np.isfinite(capacity) or capacity <= 0.0:
-            raise ParameterError("capacity_ah must be positive and finite.")
-        object.__setattr__(self, "capacity_ah", capacity)
+        object.__setattr__(self, "capacity_ah", _positive_scalar(self.capacity_ah, "capacity_ah"))
+        for name in ("hysteresis_v", "hysteresis_rate"):
+            if getattr(self, name) is not None:
+                object.__setattr__(self, name, _positive_scalar(getattr(self, name), name))
 
     @classmethod
     def from_constant(
@@ -235,78 +363,143 @@ class SOCDependentParameters:
     ) -> SOCDependentParameters:
         """Table with the same constant values at every breakpoint."""
         soc = np.asarray(soc_breakpoints, dtype=float)
+
+        def full(value: float | None) -> NDArray[np.float64] | None:
+            return None if value is None else np.full(soc.shape, value)
+
         return cls(
             soc_breakpoints=soc,
             r0_ohm=np.full(soc.shape, parameters.r0_ohm),
             r1_ohm=np.full(soc.shape, parameters.r1_ohm),
             c1_farad=np.full(soc.shape, parameters.c1_farad),
             capacity_ah=parameters.capacity_ah,
+            r2_ohm=full(parameters.r2_ohm),
+            c2_farad=full(parameters.c2_farad),
+            hysteresis_v=parameters.hysteresis_v,
+            hysteresis_rate=parameters.hysteresis_rate,
         )
 
     def resampled(self, soc_breakpoints: ArrayLike) -> SOCDependentParameters:
         """Table interpolated onto new breakpoints."""
         soc = np.asarray(soc_breakpoints, dtype=float)
         values = self.at_soc(soc)
-        return SOCDependentParameters(soc, *values, capacity_ah=self.capacity_ah)
+        return SOCDependentParameters(
+            soc,
+            values.r0_ohm,
+            values.r1_ohm,
+            values.c1_farad,
+            capacity_ah=self.capacity_ah,
+            r2_ohm=values.r2_ohm,
+            c2_farad=values.c2_farad,
+            hysteresis_v=self.hysteresis_v,
+            hysteresis_rate=self.hysteresis_rate,
+        )
+
+    @property
+    def n_rc(self) -> int:
+        """Number of RC branches (1 or 2)."""
+        return 1 if self.r2_ohm is None else 2
+
+    @property
+    def has_hysteresis(self) -> bool:
+        """True if the hysteresis model is active."""
+        return self.hysteresis_v is not None
+
+    @property
+    def symbols(self) -> tuple[str, ...]:
+        """Symbols of the parameters present in this model."""
+        return tuple(s for s, a in PARAMETER_ATTRIBUTES.items() if getattr(self, a) is not None)
 
     @property
     def tau1_s(self) -> NDArray[np.float64]:
         """RC time constant ``R1 * C1`` at each breakpoint [s]."""
         return self.r1_ohm * self.c1_farad
 
+    @property
+    def tau2_s(self) -> NDArray[np.float64] | None:
+        """RC time constant ``R2 * C2`` at each breakpoint [s], or None."""
+        return None if self.r2_ohm is None else self.r2_ohm * self.c2_farad  # type: ignore[operator]
+
     def at_soc(self, soc: ArrayLike) -> CircuitValues:
         """Element values at the given SOC (linear interpolation, end values held)."""
         s = np.asarray(soc, dtype=float)
+
+        def interp(table: NDArray[np.float64] | None) -> NDArray[np.float64] | None:
+            return None if table is None else np.interp(s, self.soc_breakpoints, table)
+
         return CircuitValues(
             np.interp(s, self.soc_breakpoints, self.r0_ohm),
             np.interp(s, self.soc_breakpoints, self.r1_ohm),
             np.interp(s, self.soc_breakpoints, self.c1_farad),
+            interp(self.r2_ohm),
+            interp(self.c2_farad),
         )
 
-    def get(self, symbol: str) -> NDArray[np.float64]:
-        """Breakpoint values of ``"R0"``, ``"R1"`` or ``"C1"``."""
-        try:
-            return np.array(getattr(self, PARAMETER_ATTRIBUTES[symbol]))
-        except KeyError:
+    def get(self, symbol: str) -> NDArray[np.float64] | float:
+        """Breakpoint values of a circuit element, or the value of a hysteresis parameter."""
+        if symbol not in PARAMETER_ATTRIBUTES:
             raise ParameterError(
                 f"Unknown parameter {symbol!r}; expected one of {list(PARAMETER_ATTRIBUTES)}."
-            ) from None
+            )
+        value = getattr(self, PARAMETER_ATTRIBUTES[symbol])
+        if value is None:
+            raise ParameterError(f"{symbol} is not part of this model.")
+        return float(value) if symbol in HYSTERESIS_SYMBOLS else np.array(value)
 
-    def with_values(self, **changes: ArrayLike) -> SOCDependentParameters:
+    def with_values(self, **changes: ArrayLike | float | None) -> SOCDependentParameters:
         """Return a copy with some attributes replaced (validation re-applied)."""
         return replace(self, **changes)
 
     def table(self) -> pd.DataFrame:
-        """Breakpoint table with columns soc, r0_ohm, r1_ohm, c1_farad, tau1_s."""
-        return pd.DataFrame(
-            {
-                "soc": self.soc_breakpoints,
-                "r0_ohm": self.r0_ohm,
-                "r1_ohm": self.r1_ohm,
-                "c1_farad": self.c1_farad,
-                "tau1_s": self.tau1_s,
-            }
-        )
+        """Breakpoint table (soc, element values and time constants)."""
+        columns: dict[str, NDArray[np.float64]] = {
+            "soc": self.soc_breakpoints,
+            "r0_ohm": self.r0_ohm,
+            "r1_ohm": self.r1_ohm,
+            "c1_farad": self.c1_farad,
+            "tau1_s": self.tau1_s,
+        }
+        if self.r2_ohm is not None:
+            columns.update(
+                {"r2_ohm": self.r2_ohm, "c2_farad": self.c2_farad, "tau2_s": self.tau2_s}
+            )  # type: ignore[dict-item]
+        return pd.DataFrame(columns)
 
     def to_dict(self) -> dict[str, Any]:
         """Plain dictionary with lists (JSON-serializable)."""
+
+        def listed(value: NDArray[np.float64] | None) -> list[float] | None:
+            return None if value is None else value.tolist()
+
         return {
             "soc_breakpoints": self.soc_breakpoints.tolist(),
             "r0_ohm": self.r0_ohm.tolist(),
             "r1_ohm": self.r1_ohm.tolist(),
             "c1_farad": self.c1_farad.tolist(),
             "capacity_ah": self.capacity_ah,
+            "r2_ohm": listed(self.r2_ohm),
+            "c2_farad": listed(self.c2_farad),
+            "hysteresis_v": self.hysteresis_v,
+            "hysteresis_rate": self.hysteresis_rate,
         }
 
     @classmethod
     def from_dict(cls, values: dict[str, Any]) -> SOCDependentParameters:
         """Build from a dictionary produced by :meth:`to_dict`."""
+
+        def array(key: str) -> NDArray[np.float64] | None:
+            return None if values.get(key) is None else np.asarray(values[key])
+
         return cls(
             soc_breakpoints=np.asarray(values["soc_breakpoints"]),
             r0_ohm=np.asarray(values["r0_ohm"]),
             r1_ohm=np.asarray(values["r1_ohm"]),
             c1_farad=np.asarray(values["c1_farad"]),
             capacity_ah=values["capacity_ah"],
+            r2_ohm=array("r2_ohm"),
+            c2_farad=array("c2_farad"),
+            hysteresis_v=values.get("hysteresis_v"),
+            hysteresis_rate=values.get("hysteresis_rate"),
         )
 
 
@@ -373,7 +566,7 @@ class SimulationResult:
     soc
         State of charge (dimensionless).
     polarization_voltage_v
-        Voltage across the RC branch [V].
+        Total voltage across the RC branch(es) [V].
     ocv_v
         Open-circuit voltage [V]; NaN where SOC left the OCV curve's domain.
     terminal_voltage_v
@@ -384,6 +577,11 @@ class SimulationResult:
         First limit violation, if any.
     truncated
         True if the result was cut at ``limit_event`` (``on_limit="stop"``).
+    rc_voltages_v
+        Voltage across each RC branch [V], shape ``(n_rc, n_samples)``.
+    hysteresis_state
+        Hysteresis state h in [-1, 1] (None without hysteresis); the hysteresis voltage
+        is ``M * h``.
     """
 
     time_s: NDArray[np.float64]
@@ -395,22 +593,36 @@ class SimulationResult:
     parameters: CircuitParameters
     limit_event: LimitEvent | None = None
     truncated: bool = False
+    rc_voltages_v: NDArray[np.float64] | None = None
+    hysteresis_state: NDArray[np.float64] | None = None
 
     def __len__(self) -> int:
         return self.time_s.size
 
+    @property
+    def hysteresis_voltage_v(self) -> NDArray[np.float64]:
+        """Hysteresis voltage ``M * h`` [V] (zeros without hysteresis)."""
+        if self.hysteresis_state is None or self.parameters.hysteresis_v is None:
+            return np.zeros(self.time_s.size)
+        return self.parameters.hysteresis_v * self.hysteresis_state
+
     def to_frame(self) -> pd.DataFrame:
         """Results as a DataFrame with unit-suffixed column names."""
-        return pd.DataFrame(
-            {
-                "time_s": self.time_s,
-                "current_a": self.current_a,
-                "soc": self.soc,
-                "polarization_voltage_v": self.polarization_voltage_v,
-                "ocv_v": self.ocv_v,
-                "terminal_voltage_v": self.terminal_voltage_v,
-            }
-        )
+        columns: dict[str, NDArray[np.float64]] = {
+            "time_s": self.time_s,
+            "current_a": self.current_a,
+            "soc": self.soc,
+            "polarization_voltage_v": self.polarization_voltage_v,
+            "ocv_v": self.ocv_v,
+            "terminal_voltage_v": self.terminal_voltage_v,
+        }
+        if self.rc_voltages_v is not None and self.rc_voltages_v.shape[0] > 1:
+            for k, branch in enumerate(self.rc_voltages_v, start=1):
+                columns[f"rc{k}_voltage_v"] = branch
+        if self.hysteresis_state is not None:
+            columns["hysteresis_state"] = self.hysteresis_state
+            columns["hysteresis_voltage_v"] = self.hysteresis_voltage_v
+        return pd.DataFrame(columns)
 
 
 def _check_interpolation(interpolation: str) -> None:
@@ -464,17 +676,60 @@ def integrate_polarization(
         )
         forcing = r1_ohm * (gain * current_a[:-1] + ramp * (current_a[1:] - current_a[:-1]))
 
-    polarization = np.empty(time_s.size)
-    value = float(initial_polarization_v)
-    polarization[0] = value
+    return _first_order_recurrence(decay, forcing, initial_polarization_v)
+
+
+def _first_order_recurrence(
+    decay: NDArray[np.float64], forcing: NDArray[np.float64], initial: float
+) -> NDArray[np.float64]:
+    """Evaluate ``x[k+1] = decay[k] * x[k] + forcing[k]`` from ``x[0] = initial``."""
+    out = np.empty(decay.size + 1)
+    value = float(initial)
+    out[0] = value
     for k, (a_k, u_k) in enumerate(zip(decay.tolist(), forcing.tolist(), strict=True), start=1):
         value = a_k * value + u_k
-        polarization[k] = value
-    return polarization
+        out[k] = value
+    return out
+
+
+def integrate_hysteresis(
+    time_s: NDArray[np.float64],
+    current_a: NDArray[np.float64],
+    capacity_ah: float,
+    hysteresis_rate: float,
+    initial_state: float = 0.0,
+    interpolation: CurrentInterpolation = "zoh",
+) -> NDArray[np.float64]:
+    """Exact discrete-time solution of the one-state hysteresis model.
+
+    ``dh/dt = -gamma * |I| / (3600 Q) * (h + sign(I))``: during discharge (I > 0) the
+    state relaxes towards -1, during charge towards +1, and it is unchanged at rest.
+    Over each interval, with charge throughput ``dq = |I| dt / (3600 Q)``,
+
+    ``h[k+1] = exp(-gamma dq) h[k] - (1 - exp(-gamma dq)) sign(I)``.
+
+    With ``interpolation="linear"`` the interval's mean current sets both throughput
+    and direction (exact unless the current changes sign within the interval).
+    """
+    _check_interpolation(interpolation)
+    if not np.isfinite(initial_state) or not -1.0 <= initial_state <= 1.0:
+        raise ParameterError("initial hysteresis state must lie in [-1, 1].")
+    interval_current = (
+        current_a[:-1] if interpolation == "zoh" else 0.5 * (current_a[:-1] + current_a[1:])
+    )
+    x = (
+        hysteresis_rate
+        * np.abs(interval_current)
+        * np.diff(time_s)
+        / (SECONDS_PER_HOUR * capacity_ah)
+    )
+    decay = np.exp(-x)
+    forcing = np.expm1(-x) * np.sign(interval_current)  # -(1 - e^-x) * sign(I)
+    return _first_order_recurrence(decay, forcing, initial_state)
 
 
 class TheveninModel:
-    """First-order Thevenin equivalent-circuit model.
+    """Thevenin equivalent-circuit model with one or two RC branches and optional hysteresis.
 
     Parameters
     ----------
@@ -526,8 +781,9 @@ class TheveninModel:
         time_s: ArrayLike,
         current_a: ArrayLike,
         initial_soc: float,
-        initial_polarization_v: float = 0.0,
+        initial_polarization_v: float | ArrayLike = 0.0,
         on_limit: LimitAction = "warn",
+        initial_hysteresis: float = 0.0,
     ) -> SimulationResult:
         """Simulate the response to a measured or synthetic current profile.
 
@@ -540,7 +796,8 @@ class TheveninModel:
         initial_soc
             SOC at ``time_s[0]`` in [0, 1].
         initial_polarization_v
-            RC-branch voltage at ``time_s[0]`` [V]; 0 for a fully relaxed cell.
+            RC-branch voltage(s) at ``time_s[0]`` [V]; 0 for a fully relaxed cell. With
+            two RC branches give a pair ``(Vp1, Vp2)`` (a scalar is accepted only if 0).
         on_limit
             Action when SOC or voltage leaves the operating window, or SOC leaves the
             OCV curve's domain:
@@ -553,6 +810,10 @@ class TheveninModel:
 
             Where SOC is outside the OCV domain, OCV and terminal voltage are NaN
             (undefined), never extrapolated.
+        initial_hysteresis
+            Hysteresis state at ``time_s[0]`` in [-1, 1]: -1 after a long discharge, +1
+            after a long charge (e.g. a full CC-CV charge), 0 if unknown. Ignored when
+            the model has no hysteresis.
 
         Returns
         -------
@@ -563,26 +824,56 @@ class TheveninModel:
         time, current = validate_time_current(time_s, current_a, min_samples=1)
         if not (np.isfinite(initial_soc) and 0.0 <= initial_soc <= 1.0):
             raise ParameterError(f"initial_soc must lie in [0, 1]; got {initial_soc!r}.")
-        if not np.isfinite(initial_polarization_v):
-            raise ParameterError("initial_polarization_v must be finite.")
-
         p = self.parameters
+        initial_rc = np.atleast_1d(np.asarray(initial_polarization_v, dtype=float))
+        if initial_rc.size == 1 and p.n_rc == 2:
+            if initial_rc[0] != 0.0:
+                raise ParameterError(
+                    "With two RC branches, initial_polarization_v must be a pair (Vp1, Vp2)."
+                )
+            initial_rc = np.zeros(2)
+        if initial_rc.size != p.n_rc or not np.all(np.isfinite(initial_rc)):
+            raise ParameterError(
+                f"initial_polarization_v must hold {p.n_rc} finite value(s) for this model."
+            )
+        if not np.isfinite(initial_hysteresis) or not -1.0 <= initial_hysteresis <= 1.0:
+            raise ParameterError("initial_hysteresis must lie in [-1, 1].")
+
         soc = initial_soc + integrate_soc_change(
             time, current, p.capacity_ah, self.current_interpolation
         )
         if isinstance(p, TheveninParameters):
             r0: float | NDArray[np.float64] = p.r0_ohm
-            r1: float | NDArray[np.float64] = p.r1_ohm
-            c1: float | NDArray[np.float64] = p.c1_farad
+            branches = [(p.r1_ohm, p.c1_farad)]
+            if p.r2_ohm is not None:
+                branches.append((p.r2_ohm, p.c2_farad))  # type: ignore[arg-type]
         else:
             r0 = p.at_soc(soc).r0_ohm
             interval = p.at_soc(0.5 * (soc[:-1] + soc[1:]))
-            r1, c1 = interval.r1_ohm, interval.c1_farad
-        polarization = integrate_polarization(
-            time, current, r1, c1, initial_polarization_v, self.current_interpolation
+            branches = [(interval.r1_ohm, interval.c1_farad)]  # type: ignore[list-item]
+            if interval.r2_ohm is not None:
+                branches.append((interval.r2_ohm, interval.c2_farad))  # type: ignore[arg-type]
+        rc_voltages = np.vstack(
+            [
+                integrate_polarization(time, current, r, c, v0, self.current_interpolation)
+                for (r, c), v0 in zip(branches, initial_rc, strict=True)
+            ]
         )
+        polarization = rc_voltages.sum(axis=0)
+        hysteresis_state = None
+        hysteresis_voltage: float | NDArray[np.float64] = 0.0
+        if p.has_hysteresis:
+            hysteresis_state = integrate_hysteresis(
+                time,
+                current,
+                p.capacity_ah,
+                p.hysteresis_rate,  # type: ignore[arg-type]
+                initial_hysteresis,
+                self.current_interpolation,
+            )
+            hysteresis_voltage = p.hysteresis_v * hysteresis_state  # type: ignore[operator]
         ocv = self.ocv_curve.evaluate_or_nan(soc)
-        terminal = ocv - current * r0 - polarization
+        terminal = ocv + hysteresis_voltage - current * r0 - polarization
 
         event = self._first_limit_event(time, soc, terminal)
         truncated = False
@@ -595,6 +886,9 @@ class TheveninModel:
                 end = event.index
                 time, current, soc = time[:end], current[:end], soc[:end]
                 polarization, ocv, terminal = polarization[:end], ocv[:end], terminal[:end]
+                rc_voltages = rc_voltages[:, :end]
+                if hysteresis_state is not None:
+                    hysteresis_state = hysteresis_state[:end]
                 truncated = True
             elif on_limit == "warn":
                 warnings.warn(str(event), OperatingLimitWarning, stacklevel=2)
@@ -618,6 +912,8 @@ class TheveninModel:
             parameters=p,
             limit_event=event,
             truncated=truncated,
+            rc_voltages_v=rc_voltages,
+            hysteresis_state=hysteresis_state,
         )
 
     def _first_limit_event(

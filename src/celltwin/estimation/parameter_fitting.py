@@ -64,31 +64,42 @@ from celltwin.models.electrical import (
     SimulationResult,
     TheveninModel,
     TheveninParameters,
+    integrate_hysteresis,
     integrate_polarization,
     integrate_soc_change,
 )
 from celltwin.models.ocv import OCVCurve
 from celltwin.utils.arrays import validate_time_current
 
-FITTABLE_PARAMETERS: tuple[str, ...] = ("R0", "R1", "C1", "SOC0")
-"""Symbols of parameters that can be estimated."""
+FITTABLE_PARAMETERS: tuple[str, ...] = ("R0", "R1", "C1", "R2", "C2", "M", "GAMMA", "SOC0")
+"""Symbols of parameters that can be estimated (R2/C2: second RC branch; M/GAMMA:
+hysteresis magnitude [V] and rate [-]; SOC0: initial SOC)."""
 
 DEFAULT_BOUNDS: Mapping[str, tuple[float, float]] = MappingProxyType(
     {
         "R0": (1e-5, 1.0),  # Ohm; covers large-format to small coin cells
         "R1": (1e-5, 1.0),  # Ohm
         "C1": (1.0, 1e6),  # F
+        "R2": (1e-5, 1.0),  # Ohm
+        "C2": (1.0, 1e8),  # F
+        "M": (1e-5, 0.3),  # V
+        "GAMMA": (0.1, 1e4),  # per unit SOC throughput
         "SOC0": (0.0, 1.0),
     }
 )
 """Default physically motivated bounds; override per cell with ``bounds=``."""
 
 DEFAULT_TAU1_GUESS_S = 30.0
-"""Default initial guess for the RC time constant when C1 is not supplied [s]."""
+"""Default initial guess for tau1 in a single-RC model [s]."""
+DEFAULT_TAU1_GUESS_2RC_S = 10.0
+"""Default initial guess for tau1 when a second RC branch is present [s]."""
+DEFAULT_TAU2_GUESS_S = 600.0
+"""Default initial guess for tau2 [s]."""
+DEFAULT_HYSTERESIS_GUESS_V = 0.01
+DEFAULT_HYSTERESIS_RATE_GUESS = 30.0
 
 _FALLBACK_R0_GUESS_OHM = 0.01
-_LOG_PARAMETERS = frozenset({"R0", "R1", "C1"})
-_ATTRIBUTE = {"R0": "r0_ohm", "R1": "r1_ohm", "C1": "c1_farad"}
+_LOG_PARAMETERS = frozenset({"R0", "R1", "C1", "R2", "C2", "M", "GAMMA"})
 
 CORRELATION_WARNING_THRESHOLD = 0.95
 MAX_CORRELATION_MESSAGES = 10
@@ -203,6 +214,7 @@ class FitResult:
     optimality: float
     current_interpolation: str
     notes: list[str] = field(default_factory=list)
+    initial_hysteresis: float = 0.0
 
     @property
     def fitted_parameters(self) -> tuple[str, ...]:
@@ -222,8 +234,12 @@ class FitResult:
             if tabulated
             else "with constant parameters"
         )
+        structure = f"{self.parameters.n_rc}RC" + (
+            " + hysteresis" if self.parameters.has_hysteresis else ""
+        )
         lines = [
-            f"Thevenin (1RC) fit {kind}, '{self.current_interpolation}' current interpolation",
+            f"Thevenin ({structure}) fit {kind}, '{self.current_interpolation}' current "
+            "interpolation",
             f"  converged: {self.success} (status {self.status}: {self.message})",
             f"  function evaluations: {self.n_function_evaluations}, "
             f"first-order optimality: {self.optimality:.3g}",
@@ -238,18 +254,36 @@ class FitResult:
                 f"{est.relative_standard_error:>10.2%}  [{est.lower_bound:.3g}, "
                 f"{est.upper_bound:.3g}]{flag}"
             )
+        grouped: dict[str, list[tuple[str, float]]] = {}
         for name, value in self.fixed_parameters.items():
-            label = f"{name} [{PARAMETER_UNITS[parameter_symbol(name)]}]"
-            lines.append(f"  {label:<16}{value:>14.6g}{'(fixed)':>13}")
-        tau = np.asarray(self.parameters.tau1_s)
-        tau_text = (
-            f"tau1 = R1*C1 = {float(tau):.4g} s"
-            if tau.ndim == 0
-            else f"tau1 = R1*C1 ranges {tau.min():.4g}-{tau.max():.4g} s over the SOC breakpoints"
-        )
+            grouped.setdefault(parameter_symbol(name), []).append((name, value))
+        for symbol, entries in grouped.items():
+            unit = PARAMETER_UNITS[symbol]
+            values = [value for _, value in entries]
+            if len(entries) > 1 and np.allclose(values, values[0], rtol=1e-12, atol=0.0):
+                label = f"{symbol} [{unit}]"
+                lines.append(
+                    f"  {label:<16}{values[0]:>14.6g}{'(fixed)':>13}  at all "
+                    f"{len(entries)} breakpoints"
+                )
+                continue
+            for name, value in entries:
+                label = f"{name} [{unit}]"
+                lines.append(f"  {label:<16}{value:>14.6g}{'(fixed)':>13}")
+
+        def tau_text(label: str, values: object) -> str:
+            tau = np.asarray(values)
+            if tau.ndim == 0 or np.ptp(tau) == 0:
+                return f"{label} = {float(np.ravel(tau)[0]):.4g} s"
+            return f"{label} ranges {tau.min():.4g}-{tau.max():.4g} s over the SOC breakpoints"
+
+        taus = [tau_text("tau1 = R1*C1", self.parameters.tau1_s)]
+        if self.parameters.tau2_s is not None:
+            taus.append(tau_text("tau2 = R2*C2", self.parameters.tau2_s))
+        lines += ["", *(f"  {text}" for text in taus)]
+        if self.parameters.has_hysteresis:
+            lines.append(f"  initial hysteresis state h0 = {self.initial_hysteresis:+.2f}")
         lines += [
-            "",
-            f"  {tau_text}",
             f"  initial SOC = {self.initial_soc:.4f} ({self.initial_soc_source})",
             f"  calibration residuals: {self.metrics}",
             f"  Jacobian rank {self.diagnostics.jacobian_rank}/"
@@ -355,8 +389,14 @@ def fit_thevenin(
     max_nfev: int | None = None,
     tolerance: float = 1e-10,
     rest_threshold_a: float = 1e-3,
+    initial_hysteresis: float = 0.0,
 ) -> FitResult:
     """Estimate Thevenin-model parameters by nonlinear least squares.
+
+    The model structure follows from the symbols that are estimated or supplied: a
+    second RC branch is used if ``R2``/``C2`` appear, hysteresis if ``M``/``GAMMA``
+    appear. Every symbol of an active element must be either estimated or given in
+    ``initial_guess``.
 
     Parameters
     ----------
@@ -371,8 +411,8 @@ def fit_thevenin(
     capacity_ah
         Known cell capacity [Ah].
     parameters
-        Symbols to estimate, any subset of ``("R0", "R1", "C1", "SOC0")``. Circuit
-        parameters that are not estimated must be supplied in ``initial_guess``.
+        Symbols to estimate, any subset of :data:`FITTABLE_PARAMETERS`. Parameters of
+        active elements that are not estimated must be supplied in ``initial_guess``.
     initial_soc
         SOC at the first sample. Required unless ``"SOC0"`` is estimated, in which
         case it is used as the starting guess (default: OCV lookup if the record starts
@@ -380,9 +420,10 @@ def fit_thevenin(
     initial_soc_source
         Provenance label stored in the result when ``initial_soc`` is supplied.
     initial_guess
-        Starting values (and values of fixed circuit parameters), keyed by symbol.
-        Defaults: R0 from the voltage jumps at current steps, ``R1 = R0``,
-        ``C1 = 30 s / R1``.
+        Starting values (and values of fixed parameters), keyed by symbol. Defaults:
+        R0 from the voltage jumps at current steps; ``R1 = R0`` and ``C1 = 30 s / R1``
+        (single RC) or ``R1 = R2 = R0``, ``C1 = 10 s / R1``, ``C2 = 600 s / R2`` (two
+        RC branches); ``M = 0.01 V``, ``GAMMA = 30``.
     bounds
         ``{symbol: (lower, upper)}`` overriding :data:`DEFAULT_BOUNDS`.
     current_interpolation
@@ -393,6 +434,9 @@ def fit_thevenin(
         ``ftol``, ``xtol`` and ``gtol`` passed to :func:`scipy.optimize.least_squares`.
     rest_threshold_a
         Current magnitude regarded as rest when guessing the initial SOC.
+    initial_hysteresis
+        Hysteresis state at the first sample in [-1, 1] (used only with hysteresis):
+        +1 after a full charge, -1 after a long discharge, 0 if unknown.
 
     Returns
     -------
@@ -443,7 +487,17 @@ def fit_thevenin(
         if name in _LOG_PARAMETERS and low <= 0:
             raise ParameterError(f"Bounds of {name} must be positive.")
 
-    for symbol in ("R0", "R1", "C1"):
+    if not np.isfinite(initial_hysteresis) or not -1.0 <= initial_hysteresis <= 1.0:
+        raise ParameterError("initial_hysteresis must lie in [-1, 1].")
+    present = set(names) | set(guess)
+    has_rc2 = bool(present & {"R2", "C2"})
+    has_hysteresis = bool(present & {"M", "GAMMA"})
+    required = ["R0", "R1", "C1"]
+    if has_rc2:
+        required += ["R2", "C2"]
+    if has_hysteresis:
+        required += ["M", "GAMMA"]
+    for symbol in required:
         if symbol not in names and symbol not in guess:
             raise ParameterError(
                 f"{symbol} is not being fitted, so its value must be given in initial_guess."
@@ -496,7 +550,14 @@ def fit_thevenin(
     if "R1" not in guess:
         guess["R1"] = guess["R0"]
     if "C1" not in guess:
-        guess["C1"] = DEFAULT_TAU1_GUESS_S / guess["R1"]
+        tau1 = DEFAULT_TAU1_GUESS_2RC_S if has_rc2 else DEFAULT_TAU1_GUESS_S
+        guess["C1"] = tau1 / guess["R1"]
+    if has_rc2:
+        guess.setdefault("R2", guess["R0"])
+        guess.setdefault("C2", DEFAULT_TAU2_GUESS_S / guess["R2"])
+    if has_hysteresis:
+        guess.setdefault("M", DEFAULT_HYSTERESIS_GUESS_V)
+        guess.setdefault("GAMMA", DEFAULT_HYSTERESIS_RATE_GUESS)
     for name in names:
         low, high = all_bounds[name]
         if name in user_guessed and not low <= guess[name] <= high:
@@ -505,7 +566,7 @@ def fit_thevenin(
                 f"[{low:g}, {high:g}]."
             )
         guess[name] = float(np.clip(guess[name], low, high))
-    for symbol in ("R0", "R1", "C1"):
+    for symbol in required:
         if guess[symbol] <= 0:
             raise ParameterError(f"{symbol} must be positive.")
 
@@ -529,7 +590,22 @@ def fit_thevenin(
         polarization = integrate_polarization(
             time, current, values["R1"], values["C1"], 0.0, current_interpolation
         )
-        return ocv - current * values["R0"] - polarization
+        if has_rc2:
+            polarization = polarization + integrate_polarization(
+                time, current, values["R2"], values["C2"], 0.0, current_interpolation
+            )
+        voltage_model = ocv - current * values["R0"] - polarization
+        if has_hysteresis:
+            state = integrate_hysteresis(
+                time,
+                current,
+                capacity_ah,
+                values["GAMMA"],
+                initial_hysteresis,
+                current_interpolation,
+            )
+            voltage_model = voltage_model + values["M"] * state
+        return voltage_model
 
     measured = voltage[valid]
 
@@ -554,7 +630,14 @@ def fit_thevenin(
 
     final = values_of(solution.x)
     fitted_parameters = TheveninParameters(
-        r0_ohm=final["R0"], r1_ohm=final["R1"], c1_farad=final["C1"], capacity_ah=capacity_ah
+        r0_ohm=final["R0"],
+        r1_ohm=final["R1"],
+        c1_farad=final["C1"],
+        capacity_ah=capacity_ah,
+        r2_ohm=final["R2"] if has_rc2 else None,
+        c2_farad=final["C2"] if has_rc2 else None,
+        hysteresis_v=final["M"] if has_hysteresis else None,
+        hysteresis_rate=final["GAMMA"] if has_hysteresis else None,
     )
     soc0 = final["SOC0"] if "SOC0" in names else float(initial_soc)  # type: ignore[arg-type]
 
@@ -570,14 +653,16 @@ def fit_thevenin(
         bounds=all_bounds,
         time=time,
         log_names=frozenset(n for n in names if n in _LOG_PARAMETERS),
-        tau_s=final["R1"] * final["C1"] if ("R1" in names or "C1" in names) else None,
+        tau_s=_time_constants(final, has_rc2) if set(names) & {"R1", "C1", "R2", "C2"} else None,
     )
+    if has_rc2:
+        _check_branch_order(fitted_parameters.tau1_s, fitted_parameters.tau2_s, diagnostics)
     for text in diagnostics.warnings:
         warnings.warn(text, IdentifiabilityWarning, stacklevel=2)
 
     simulation = TheveninModel(
         fitted_parameters, ocv_curve, current_interpolation=current_interpolation
-    ).simulate(time, current, soc0, on_limit="ignore")
+    ).simulate(time, current, soc0, on_limit="ignore", initial_hysteresis=initial_hysteresis)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DataQualityWarning)  # already reported above
         metrics = compute_error_metrics(voltage, simulation.terminal_voltage_v)
@@ -587,7 +672,7 @@ def fit_thevenin(
         initial_soc=soc0,
         initial_soc_source=soc_source,
         estimates=estimates,
-        fixed_parameters={s: guess[s] for s in ("R0", "R1", "C1") if s not in names},
+        fixed_parameters={s: guess[s] for s in required if s not in names},
         metrics=metrics,
         diagnostics=diagnostics,
         simulation=simulation,
@@ -598,7 +683,29 @@ def fit_thevenin(
         n_function_evaluations=int(solution.nfev),
         optimality=float(solution.optimality),
         current_interpolation=current_interpolation,
+        initial_hysteresis=float(initial_hysteresis),
     )
+
+
+def _time_constants(values: Mapping[str, float], has_rc2: bool) -> NDArray[np.float64]:
+    taus = [values["R1"] * values["C1"]]
+    if has_rc2:
+        taus.append(values["R2"] * values["C2"])
+    return np.array(taus)
+
+
+def _check_branch_order(
+    tau1: object, tau2: object, diagnostics: IdentifiabilityDiagnostics
+) -> None:
+    """Note when the 'first' RC branch ended up slower than the second."""
+    t1, t2 = np.asarray(tau1, dtype=float), np.asarray(tau2, dtype=float)
+    if np.any(t1 > t2):
+        diagnostics.warnings.append(
+            f"RC branch 1 (tau1 {t1.min():.3g}-{t1.max():.3g} s) is slower than branch 2 "
+            f"(tau2 {t2.min():.3g}-{t2.max():.3g} s) at least once. The branches are "
+            "interchangeable, so this is a labelling issue, but crossing time constants in "
+            "SOC tables indicate that the two branches are not separately identifiable."
+        )
 
 
 def _diagnose(

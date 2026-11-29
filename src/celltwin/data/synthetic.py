@@ -221,6 +221,7 @@ def _metadata(
     current_noise_std_a: float,
     seed: int,
     description: str,
+    initial_hysteresis: float = 0.0,
 ) -> dict[str, Any]:
     from celltwin import __version__
 
@@ -231,14 +232,15 @@ def _metadata(
         "description": description,
         "generator": "celltwin.data.synthetic",
         "celltwin_version": __version__,
-        "model": "thevenin_1rc"
-        if isinstance(parameters, TheveninParameters)
-        else "thevenin_1rc_soc_dependent",
+        "model": f"thevenin_{parameters.n_rc}rc"
+        + ("_hysteresis" if parameters.has_hysteresis else "")
+        + ("" if isinstance(parameters, TheveninParameters) else "_soc_dependent"),
         "current_interpolation": "zoh",
         "true_parameters": parameters.to_dict(),
         "true_tau1_s": np.asarray(parameters.tau1_s).tolist(),
         "initial_soc": initial_soc,
         "initial_polarization_v": 0.0,
+        "initial_hysteresis": initial_hysteresis,
         "ocv_curve": ocv_curve.name,
         "voltage_noise_std_v": voltage_noise_std_v,
         "current_noise_std_a": current_noise_std_a,
@@ -260,6 +262,7 @@ def generate_synthetic_dataset(
     jitter_fraction: float = 0.2,
     seed: int = 0,
     cycle_number: int | None = 1,
+    initial_hysteresis: float = 0.0,
     **sampling: float,
 ) -> CyclingData:
     """Simulate a segment list and return noisy synthetic measurements.
@@ -284,6 +287,8 @@ def generate_synthetic_dataset(
         Seed of the random generator (jitter and noise).
     cycle_number
         Constant cycle number written to the data, or None to omit the column.
+    initial_hysteresis
+        True hysteresis state at t = 0 (used only if the parameters include hysteresis).
     **sampling
         Step sizes passed to :func:`sample_segments`.
 
@@ -296,7 +301,9 @@ def generate_synthetic_dataset(
     ocv_curve = ocv_curve or synthetic_ocv_curve()
     time, current = sample_segments(segments, jitter_fraction=jitter_fraction, rng=rng, **sampling)
     model = TheveninModel(parameters, ocv_curve, current_interpolation="zoh")
-    simulation = model.simulate(time, current, initial_soc, on_limit="raise")
+    simulation = model.simulate(
+        time, current, initial_soc, on_limit="raise", initial_hysteresis=initial_hysteresis
+    )
     voltage = simulation.terminal_voltage_v + rng.normal(0.0, voltage_noise_std_v, time.size)
     measured_current = current + (
         rng.normal(0.0, current_noise_std_a, time.size) if current_noise_std_a > 0 else 0.0
@@ -318,6 +325,7 @@ def generate_synthetic_dataset(
             current_noise_std_a,
             seed,
             description,
+            initial_hysteresis,
         ),
     )
 
@@ -372,31 +380,38 @@ def generate_dynamic_dataset(
 def _run_step(
     model: TheveninModel,
     soc: float,
-    polarization: float,
+    rc_state: NDArray[np.float64],
+    hysteresis: float,
     current: float,
     max_duration_s: float,
     step_s: float,
     stop_at_limit: bool,
-) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], float, float, float]:
-    """Run one constant-current step; return samples and the state at its end."""
+) -> tuple[NDArray[np.float64], ...]:
+    """Run one constant-current step; return samples and the full state at its end."""
     time = np.arange(0.0, max_duration_s + 0.5 * step_s, step_s)
     currents = np.full(time.size, current)
+    kwargs = {"initial_hysteresis": hysteresis}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         result = model.simulate(
-            time, currents, soc, polarization, on_limit="stop" if stop_at_limit else "ignore"
+            time,
+            currents,
+            soc,
+            rc_state,
+            on_limit="stop" if stop_at_limit else "ignore",
+            **kwargs,
         )
         end = result.limit_event.index if result.truncated else time.size - 1  # type: ignore[union-attr]
         state = model.simulate(
-            time[: end + 1], currents[: end + 1], soc, polarization, on_limit="ignore"
+            time[: end + 1], currents[: end + 1], soc, rc_state, on_limit="ignore", **kwargs
         )
+    final_h = state.hysteresis_state[end] if state.hysteresis_state is not None else hysteresis
     return (
         time[:end],
         currents[:end],
         state.terminal_voltage_v[:end],
-        float(state.soc[end]),
-        float(state.polarization_voltage_v[end]),
-        float(time[end]),
+        np.array([float(state.soc[end]), float(final_h), float(time[end])]),
+        state.rc_voltages_v[:, end].copy(),  # type: ignore[index]
     )
 
 
@@ -435,13 +450,15 @@ def generate_cc_cycling_dataset(
         (0.0, rest_s, False),
     ]
 
-    soc, polarization, clock = initial_soc, 0.0, 0.0
+    soc, hysteresis, clock = initial_soc, 0.0, 0.0
+    rc_state = np.zeros(parameters.n_rc)
     pieces: list[tuple[NDArray[np.float64], ...]] = []
     for cycle in range(1, n_cycles + 1):
         for current, duration, stop in plan:
-            t, i, v, soc, polarization, elapsed = _run_step(
-                model, soc, polarization, current, duration, step_s, stop
+            t, i, v, end_state, rc_state = _run_step(
+                model, soc, rc_state, hysteresis, current, duration, step_s, stop
             )
+            soc, hysteresis, elapsed = (float(x) for x in end_state)
             pieces.append((clock + t, i, v, np.full(t.size, float(cycle))))
             clock += elapsed
     time, current, voltage, cycles = (np.concatenate(parts) for parts in zip(*pieces, strict=True))
