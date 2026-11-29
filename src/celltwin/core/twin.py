@@ -1,0 +1,508 @@
+"""High-level workflow object tying data, OCV, model calibration and evaluation together.
+
+Scope in version 0.1
+--------------------
+:class:`DigitalTwin` is named for where the project is heading. In v0.1 it is a
+**calibrated, static equivalent-circuit model**: parameters are estimated offline from
+a calibration dataset and then used for prediction. It does not yet ingest streaming
+measurements, update states online (e.g. Kalman filtering), or track parameter drift
+with ageing. Those capabilities are on the roadmap. Until they exist the object should
+not be described as a full digital twin.
+"""
+
+from __future__ import annotations
+
+import warnings
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import pandas as pd
+from numpy.typing import ArrayLike, NDArray
+
+from celltwin.data.dataset import CyclingData
+from celltwin.data.loader import ColumnMapping, from_dataframe, load_csv
+from celltwin.estimation.metrics import ErrorMetrics, compute_error_metrics
+from celltwin.estimation.parameter_fitting import FitResult, fit_thevenin, soc_from_rest_voltage
+from celltwin.exceptions import CellTwinWarning, ModelNotCalibratedError, ParameterError
+from celltwin.models.electrical import (
+    CurrentInterpolation,
+    LimitAction,
+    OperatingLimits,
+    SimulationResult,
+    TheveninModel,
+    TheveninParameters,
+)
+from celltwin.models.ocv import OCVCurve, OCVInterpolation
+
+if TYPE_CHECKING:
+    from matplotlib.figure import Figure
+
+DataSource = CyclingData | pd.DataFrame | str | Path
+
+TEMPERATURE_MISMATCH_WARNING_C = 5.0
+"""Mean-temperature difference [degC] between calibration and evaluation data above which
+a warning is issued (the model is isothermal)."""
+
+
+@dataclass
+class EvaluationResult:
+    """Prediction accuracy of a calibrated model on one dataset.
+
+    Attributes
+    ----------
+    metrics
+        Voltage error metrics.
+    simulation
+        Model prediction.
+    measured_voltage_v
+        Measured terminal voltage [V].
+    initial_soc, initial_soc_source
+        Initial SOC used for the prediction and how it was obtained.
+    data_source
+        Description of the evaluation data.
+    uses_calibration_data
+        True if the evaluation data are identical to the calibration data, in which case
+        the metrics measure goodness of fit, not predictive accuracy.
+    """
+
+    metrics: ErrorMetrics
+    simulation: SimulationResult
+    measured_voltage_v: NDArray[np.float64]
+    initial_soc: float
+    initial_soc_source: str
+    data_source: str | None
+    uses_calibration_data: bool
+
+    @property
+    def residuals_v(self) -> NDArray[np.float64]:
+        """Simulated minus measured voltage [V]."""
+        return self.simulation.terminal_voltage_v - self.measured_voltage_v
+
+    def summary(self) -> str:
+        """One-paragraph description of the evaluation."""
+        kind = (
+            "calibration data (goodness of fit)"
+            if self.uses_calibration_data
+            else ("independent data (prediction)")
+        )
+        return (
+            f"Evaluation on {self.data_source or 'data'} - {kind}\n"
+            f"  initial SOC {self.initial_soc:.4f} ({self.initial_soc_source})\n"
+            f"  {self.metrics}"
+        )
+
+
+class DigitalTwin:
+    """Calibrate and evaluate an equivalent-circuit model of one lithium-ion cell.
+
+    Parameters
+    ----------
+    nominal_capacity_ah
+        Cell capacity [Ah] used by the model. Ideally a measured capacity at the test
+        conditions rather than the datasheet value.
+    chemistry
+        Descriptive label (e.g. ``"NMC"``, ``"LFP"``). Stored as metadata only; no
+        chemistry-specific defaults are applied.
+    name
+        Optional identifier of the cell.
+    limits
+        Operating window used in simulations.
+    current_interpolation
+        ``"zoh"`` (default) or ``"linear"``; see :mod:`celltwin.models.electrical`.
+    rest_threshold_a
+        Current magnitude [A] regarded as rest when inferring initial SOC from voltage.
+
+    Examples
+    --------
+    >>> cell = DigitalTwin(nominal_capacity_ah=3.0, chemistry="NMC")  # doctest: +SKIP
+    >>> cell.load_data("calibration.csv")  # doctest: +SKIP
+    >>> cell.set_ocv_curve(soc=soc, voltage=ocv)  # doctest: +SKIP
+    >>> cell.fit(parameters=["R0", "R1", "C1"])  # doctest: +SKIP
+    >>> cell.evaluate("validation.csv")  # doctest: +SKIP
+    """
+
+    def __init__(
+        self,
+        nominal_capacity_ah: float,
+        chemistry: str | None = None,
+        *,
+        name: str | None = None,
+        limits: OperatingLimits | None = None,
+        current_interpolation: CurrentInterpolation = "zoh",
+        rest_threshold_a: float = 1e-3,
+    ) -> None:
+        if not np.isfinite(nominal_capacity_ah) or nominal_capacity_ah <= 0:
+            raise ParameterError("nominal_capacity_ah must be positive and finite.")
+        self.nominal_capacity_ah = float(nominal_capacity_ah)
+        self.chemistry = chemistry
+        self.name = name
+        self.limits = limits if limits is not None else OperatingLimits()
+        self.current_interpolation: CurrentInterpolation = current_interpolation
+        self.rest_threshold_a = rest_threshold_a
+
+        self.data: CyclingData | None = None
+        self.ocv_curve: OCVCurve | None = None
+        self.parameters: TheveninParameters | None = None
+        self.fit_result: FitResult | None = None
+        self.calibration_history: list[FitResult] = []
+        self.evaluations: list[EvaluationResult] = []
+        self._calibration_hash: str | None = None
+        self._calibration_temperature_c: float | None = None
+
+    # ------------------------------------------------------------------ inputs
+    def _as_cycling_data(
+        self,
+        source: DataSource,
+        mapping: ColumnMapping | None,
+        strict: bool,
+        read_csv_kwargs: Mapping[str, Any],
+    ) -> CyclingData:
+        if isinstance(source, CyclingData):
+            return source
+        if isinstance(source, pd.DataFrame):
+            return from_dataframe(
+                source, mapping, nominal_capacity_ah=self.nominal_capacity_ah, strict=strict
+            )
+        return load_csv(
+            source,
+            mapping,
+            nominal_capacity_ah=self.nominal_capacity_ah,
+            strict=strict,
+            **read_csv_kwargs,
+        )
+
+    def load_data(
+        self,
+        source: DataSource,
+        mapping: ColumnMapping | None = None,
+        *,
+        strict: bool = True,
+        **read_csv_kwargs: Any,
+    ) -> CyclingData:
+        """Load the calibration dataset (CSV path, DataFrame or :class:`CyclingData`)."""
+        self.data = self._as_cycling_data(source, mapping, strict, read_csv_kwargs)
+        return self.data
+
+    def set_ocv_curve(
+        self,
+        soc: ArrayLike | OCVCurve,
+        voltage: ArrayLike | None = None,
+        *,
+        interpolation: OCVInterpolation = "pchip",
+        name: str | None = None,
+    ) -> OCVCurve:
+        """Set the OCV-SOC relation from arrays or an existing :class:`OCVCurve`."""
+        if isinstance(soc, OCVCurve):
+            self.ocv_curve = soc
+        else:
+            if voltage is None:
+                raise ParameterError("voltage is required when soc is an array.")
+            self.ocv_curve = OCVCurve(soc, voltage, interpolation=interpolation, name=name)
+        return self.ocv_curve
+
+    def set_parameters(
+        self, *, r0_ohm: float, r1_ohm: float, c1_farad: float
+    ) -> TheveninParameters:
+        """Set known circuit parameters directly (e.g. from a previous study)."""
+        self.parameters = TheveninParameters(
+            r0_ohm=r0_ohm, r1_ohm=r1_ohm, c1_farad=c1_farad, capacity_ah=self.nominal_capacity_ah
+        )
+        return self.parameters
+
+    # ------------------------------------------------------------------ helpers
+    def _require_ocv(self) -> OCVCurve:
+        if self.ocv_curve is None:
+            raise ModelNotCalibratedError("Set an OCV curve first (set_ocv_curve).")
+        return self.ocv_curve
+
+    def _require_parameters(self) -> TheveninParameters:
+        if self.parameters is None:
+            raise ModelNotCalibratedError(
+                "Model parameters are not set; call fit() or set_parameters() first."
+            )
+        return self.parameters
+
+    @property
+    def model(self) -> TheveninModel:
+        """The Thevenin model with the current parameters and OCV curve."""
+        return TheveninModel(
+            self._require_parameters(),
+            self._require_ocv(),
+            limits=self.limits,
+            current_interpolation=self.current_interpolation,
+        )
+
+    def initial_soc_from_rest(self, data: CyclingData) -> float:
+        """Infer SOC at the first sample from its voltage, assuming a relaxed cell.
+
+        Raises
+        ------
+        ParameterError
+            If the first sample is not at rest or its voltage is outside the OCV range.
+        """
+        soc = soc_from_rest_voltage(
+            data.voltage_v, data.current_a, self._require_ocv(), self.rest_threshold_a
+        )
+        if soc is None:
+            raise ParameterError(
+                "Cannot infer initial SOC: the first sample is not at rest, its voltage is "
+                "missing or outside the OCV range, or the OCV curve is not invertible. "
+                "Pass initial_soc explicitly or fit 'SOC0'."
+            )
+        return soc
+
+    # ------------------------------------------------------------------ calibration
+    def fit(
+        self,
+        data: DataSource | None = None,
+        *,
+        model: str = "thevenin",
+        parameters: Sequence[str] = ("R0", "R1", "C1"),
+        initial_soc: float | None = None,
+        initial_guess: Mapping[str, float] | None = None,
+        bounds: Mapping[str, tuple[float, float]] | None = None,
+        mapping: ColumnMapping | None = None,
+        **fit_options: Any,
+    ) -> FitResult:
+        """Estimate model parameters from calibration data.
+
+        Parameters
+        ----------
+        data
+            Calibration data; defaults to the data passed to :meth:`load_data`.
+        model
+            Model type. Only ``"thevenin"`` (first-order RC) is available in v0.1.
+        parameters
+            Parameters to estimate: subset of ``("R0", "R1", "C1", "SOC0")``.
+        initial_soc
+            SOC at the first sample. If omitted and ``"SOC0"`` is not estimated, it is
+            inferred from the first sample's voltage via the OCV curve, which assumes the
+            record starts from a fully relaxed rest.
+        initial_guess
+            Starting values. Circuit parameters that are not estimated default to
+            the values already set on this object (from :meth:`set_parameters` or a
+            previous fit).
+        bounds
+            Parameter bounds overriding the defaults.
+        mapping
+            Column mapping when ``data`` is a CSV path or DataFrame.
+        **fit_options
+            Passed to :func:`celltwin.estimation.fit_thevenin` (e.g. ``max_nfev``).
+
+        Returns
+        -------
+        FitResult
+        """
+        if model != "thevenin":
+            raise NotImplementedError(
+                f"Model {model!r} is not available; CellTwin 0.1 supports 'thevenin'."
+            )
+        if data is None:
+            if self.data is None:
+                raise ModelNotCalibratedError("No calibration data; call load_data() first.")
+            calibration = self.data
+        else:
+            calibration = self._as_cycling_data(data, mapping, True, {})
+        ocv = self._require_ocv()
+
+        guess: dict[str, float] = {}
+        if self.parameters is not None:
+            for symbol in ("R0", "R1", "C1"):
+                if symbol not in parameters:
+                    guess[symbol] = self.parameters.get(symbol)
+        guess.update(initial_guess or {})
+
+        soc_source = "user"
+        if initial_soc is None and "SOC0" not in parameters:
+            initial_soc = self.initial_soc_from_rest(calibration)
+            soc_source = "OCV lookup of initial rest voltage"
+
+        result = fit_thevenin(
+            calibration.time_s,
+            calibration.current_a,
+            calibration.voltage_v,
+            ocv,
+            self.nominal_capacity_ah,
+            parameters=parameters,
+            initial_soc=initial_soc,
+            initial_soc_source=soc_source,
+            initial_guess=guess,
+            bounds=bounds,
+            current_interpolation=self.current_interpolation,
+            rest_threshold_a=self.rest_threshold_a,
+            **fit_options,
+        )
+        self.parameters = result.parameters
+        self.fit_result = result
+        self.calibration_history.append(result)
+        self._calibration_hash = calibration.content_hash()
+        temperature = calibration.temperature_c
+        self._calibration_temperature_c = (
+            float(np.nanmean(temperature))
+            if temperature is not None and np.isfinite(temperature).any()
+            else None
+        )
+        return result
+
+    # ------------------------------------------------------------------ prediction
+    def simulate(
+        self,
+        current: ArrayLike,
+        time: ArrayLike,
+        initial_soc: float,
+        *,
+        initial_polarization_v: float = 0.0,
+        on_limit: LimitAction = "warn",
+    ) -> SimulationResult:
+        """Simulate a current profile [A, positive = discharge] at times ``time`` [s]."""
+        return self.model.simulate(
+            time,
+            current,
+            initial_soc,
+            initial_polarization_v=initial_polarization_v,
+            on_limit=on_limit,
+        )
+
+    def evaluate(
+        self,
+        data: DataSource,
+        *,
+        initial_soc: float | None = None,
+        mapping: ColumnMapping | None = None,
+        strict: bool = True,
+        on_limit: LimitAction = "warn",
+        **read_csv_kwargs: Any,
+    ) -> EvaluationResult:
+        """Predict the voltage of a dataset and compare it with the measurement.
+
+        Use data **not** used for calibration to assess predictive accuracy. A warning is
+        issued when the evaluation data are identical to the calibration data, or when
+        the mean temperature differs from that of the calibration data by more than
+        :data:`TEMPERATURE_MISMATCH_WARNING_C`.
+
+        Parameters
+        ----------
+        data
+            Evaluation data (CSV path, DataFrame or :class:`CyclingData`).
+        initial_soc
+            SOC at the first sample; inferred from a rest voltage if omitted.
+        mapping, strict, **read_csv_kwargs
+            Import options when ``data`` is a path or DataFrame.
+        on_limit
+            Limit handling during simulation.
+
+        Returns
+        -------
+        EvaluationResult
+        """
+        evaluation = self._as_cycling_data(data, mapping, strict, read_csv_kwargs)
+        model = self.model
+        soc_source = "user"
+        if initial_soc is None:
+            initial_soc = self.initial_soc_from_rest(evaluation)
+            soc_source = "OCV lookup of initial rest voltage"
+
+        same_data = self._calibration_hash is not None and (
+            evaluation.content_hash() == self._calibration_hash
+        )
+        if same_data:
+            warnings.warn(
+                "Evaluation data are identical to the calibration data; the metrics measure "
+                "goodness of fit, not predictive accuracy.",
+                CellTwinWarning,
+                stacklevel=2,
+            )
+        temperature = evaluation.temperature_c
+        if (
+            self._calibration_temperature_c is not None
+            and temperature is not None
+            and np.isfinite(temperature).any()
+        ):
+            difference = float(np.nanmean(temperature)) - self._calibration_temperature_c
+            if abs(difference) > TEMPERATURE_MISMATCH_WARNING_C:
+                warnings.warn(
+                    f"Evaluation data are {difference:+.1f} degC from the calibration "
+                    "temperature; the isothermal model's parameters may not apply.",
+                    CellTwinWarning,
+                    stacklevel=2,
+                )
+
+        simulation = model.simulate(
+            evaluation.time_s, evaluation.current_a, initial_soc, on_limit=on_limit
+        )
+        measured = evaluation.voltage_v[: len(simulation)]
+        result = EvaluationResult(
+            metrics=compute_error_metrics(measured, simulation.terminal_voltage_v),
+            simulation=simulation,
+            measured_voltage_v=measured,
+            initial_soc=initial_soc,
+            initial_soc_source=soc_source,
+            data_source=evaluation.source,
+            uses_calibration_data=same_data,
+        )
+        self.evaluations.append(result)
+        return result
+
+    # ------------------------------------------------------------------ reporting
+    def plot_results(self) -> list[Figure]:
+        """Plot measured vs simulated voltage for the latest fit and evaluation.
+
+        Returns
+        -------
+        list of matplotlib.figure.Figure
+            Calibration figure first (if a fit exists), then the latest evaluation.
+        """
+        from celltwin.visualization.plots import plot_voltage_comparison
+
+        figures = []
+        if self.fit_result is not None:
+            fit = self.fit_result
+            figures.append(
+                plot_voltage_comparison(
+                    fit.simulation.time_s,
+                    fit.measured_voltage_v,
+                    fit.simulation.terminal_voltage_v,
+                    title="Calibration: measured vs fitted voltage",
+                )
+            )
+        if self.evaluations:
+            evaluation = self.evaluations[-1]
+            label = "goodness of fit" if evaluation.uses_calibration_data else "prediction"
+            figures.append(
+                plot_voltage_comparison(
+                    evaluation.simulation.time_s,
+                    evaluation.measured_voltage_v,
+                    evaluation.simulation.terminal_voltage_v,
+                    title=f"Validation ({label}): measured vs simulated voltage",
+                )
+            )
+        if not figures:
+            raise ModelNotCalibratedError("Nothing to plot; call fit() and/or evaluate() first.")
+        return figures
+
+    def summary(self) -> str:
+        """Description of the cell, model state and latest results."""
+        lines = [
+            f"DigitalTwin {self.name or ''}".rstrip()
+            + f" | chemistry: {self.chemistry or 'unspecified'} | "
+            f"capacity: {self.nominal_capacity_ah:g} Ah",
+            f"  OCV curve: {self.ocv_curve!r}" if self.ocv_curve else "  OCV curve: not set",
+        ]
+        if self.parameters is not None:
+            p = self.parameters
+            lines.append(
+                f"  parameters: R0 = {p.r0_ohm:.5g} Ohm, R1 = {p.r1_ohm:.5g} Ohm, "
+                f"C1 = {p.c1_farad:.5g} F (tau1 = {p.tau1_s:.4g} s)"
+            )
+        else:
+            lines.append("  parameters: not set")
+        if self.evaluations:
+            lines.append("  latest evaluation: " + str(self.evaluations[-1].metrics))
+        lines.append(
+            "  status: static calibrated model (online state/parameter updating not yet "
+            "implemented)"
+        )
+        return "\n".join(lines)

@@ -1,0 +1,100 @@
+# Parameter estimation
+
+## Problem statement
+
+Given measured time \(t_k\), current \(I_k\) and voltage \(V_k\), a known OCV curve
+and a known capacity, find
+
+\[
+\hat\theta = \arg\min_{\theta \in [\theta_\mathrm{lo}, \theta_\mathrm{hi}]}
+  \sum_k \left(V_\mathrm{model}(t_k; \theta) - V_k\right)^2
+\]
+
+for \(\theta \subseteq \{R_0, R_1, C_1, \mathrm{SOC}_0\}\).
+
+## Method
+
+- **Optimizer**: `scipy.optimize.least_squares` with the trust-region reflective
+  algorithm, which supports bounds. The Jacobian is computed by 3-point finite
+  differences; tolerances default to \(10^{-10}\).
+- **Transformation**: \(R_0, R_1, C_1\) are optimized as natural logarithms. This
+  enforces positivity and puts parameters that differ by orders of magnitude (mΩ vs kF)
+  on a comparable scale.
+- **Bounds** (defaults; override per cell): \(R_0, R_1 \in [10^{-5}, 1]\) Ω,
+  \(C_1 \in [1, 10^6]\) F. For \(\mathrm{SOC}_0\) the bounds are additionally
+  narrowed to the range that keeps the whole SOC trajectory inside the OCV domain. If
+  that range is empty, the capacity or current sign is inconsistent with the data and an
+  error is raised.
+- **Initial guesses**: \(R_0\) from the median voltage jump at current steps
+  (\(R_0 \approx -\Delta V/\Delta I\)), \(R_1 = R_0\), \(C_1 = 30\,\mathrm{s}/R_1\).
+- **Missing voltage samples** are excluded from the residuals and reported. Missing
+  current is an error, because the states cannot be propagated without it.
+
+## Why capacity and OCV are fixed inputs
+
+From ordinary cycling data, capacity, OCV shape and resistances compensate for one
+another: a slightly wrong capacity shifts the SOC trajectory, which a slightly wrong
+OCV or resistance can absorb. CellTwin therefore takes capacity and the OCV-SOC curve
+as inputs measured in dedicated tests (capacity check, low-rate OCV or GITT) and
+estimates only the dynamic parameters and, optionally, the initial SOC.
+
+## Initial SOC
+
+If \(\mathrm{SOC}_0\) is not estimated, `DigitalTwin` infers it from the voltage of the
+initial rest period via the inverse OCV, assuming the cell is relaxed. The voltage is
+averaged over all initial rest samples. A single sample is not enough: near full
+charge the OCV slope is about 2 V per unit SOC, so 1 mV of noise gives a 0.05 % SOC
+error. In the synthetic example that error alone shifted \(R_1\) by several standard
+errors. You can also pass `initial_soc` directly or estimate `"SOC0"` jointly.
+
+## Uncertainty
+
+At the optimum, with Jacobian \(J\) (with respect to the optimization variables) and
+\(s^2 = \mathrm{SSR}/(n-p)\):
+
+\[
+\mathrm{Cov}(\hat x) \approx s^2 (J^\top J)^{-1}
+\]
+
+computed through an SVD (pseudo-inverse for rank-deficient problems). For
+log-transformed parameters the standard error is \(\hat p \cdot \sigma_{\ln p}\) (first-order
+delta method).
+
+!!! warning "Interpretation"
+    These standard errors assume independent, identically distributed Gaussian
+    residuals and a correct model. With real cells, residuals are dominated by model
+    error and are strongly autocorrelated, so the standard errors **underestimate** the
+    true uncertainty. Uncertainty in fixed inputs (initial SOC, OCV, capacity) is not
+    propagated. Always assess prediction on independent validation data.
+
+## Identifiability diagnostics
+
+Not every parameter can be determined from every dataset. CellTwin computes the
+following from the Jacobian and issues `IdentifiabilityWarning`s:
+
+| Diagnostic | Warning when | Meaning |
+|---|---|---|
+| Numerical rank of \(J\) | rank < number of parameters | Some parameter combination has no effect on the voltage |
+| Condition number of column-normalized \(J\) | > 10⁴ | Sensitivities nearly collinear |
+| Parameter correlation | \|ρ\| > 0.95 | Data cannot separate the two effects |
+| Relative standard error | > 50 % | Parameter poorly constrained |
+| Estimate at bound | within 10⁻⁶ of the bound range | Optimum not interior; estimate unreliable |
+| RMS sensitivity | a 10 % change alters voltage < 10 % of residual RMS | Data carry little information |
+| \(\tau_1\) vs sampling | \(\tau_1\) < median sampling interval | RC transient unresolved; R1/C1 confounded with R0 |
+| \(\tau_1\) vs record | \(\tau_1\) > half the record length | Relaxation not observed |
+
+### Designing informative experiments
+
+- Include **current steps** sampled finely right after the step (to separate
+  \(R_0\) from \(R_1\)) and **rests of several \(\tau_1\)** (to identify \(\tau_1\)).
+  HPPC-style pulse tests are suitable.
+- Sample faster than \(\tau_1\); event-driven logging (dense after steps) is ideal.
+- Start from a relaxed state, or estimate the initial SOC.
+- Calibrate at one temperature and a limited SOC range if parameters vary strongly.
+
+## Calibration vs validation
+
+`FitResult.metrics` measure **goodness of fit** on the calibration data. Predictive
+accuracy must come from `DigitalTwin.evaluate` on a different dataset, ideally with a
+different current profile and SOC range. CellTwin warns if the evaluation data are
+identical to the calibration data.

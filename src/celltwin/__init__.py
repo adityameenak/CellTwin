@@ -1,0 +1,45 @@
+"""CellTwin: calibrated lithium-ion battery models from experimental cycling data.
+
+Current sign convention throughout the package: **positive current = discharge**.
+
+Main entry points
+-----------------
+* :class:`DigitalTwin` - high-level workflow (load, set OCV, fit, simulate, evaluate).
+* :func:`load_csv` / :class:`ColumnMapping` - data import with unit conversion.
+* :class:`TheveninModel` / :class:`TheveninParameters` - first-order ECM.
+* :func:`fit_thevenin` - nonlinear least-squares parameter estimation.
+"""
+
+from celltwin.core.twin import DigitalTwin, EvaluationResult
+from celltwin.data.dataset import CyclingData
+from celltwin.data.loader import ColumnMapping, from_dataframe, load_csv
+from celltwin.estimation.metrics import ErrorMetrics, compute_error_metrics
+from celltwin.estimation.parameter_fitting import FitResult, fit_thevenin
+from celltwin.models.electrical import (
+    OperatingLimits,
+    SimulationResult,
+    TheveninModel,
+    TheveninParameters,
+)
+from celltwin.models.ocv import OCVCurve
+
+__version__ = "0.1.0"
+
+__all__ = [
+    "ColumnMapping",
+    "CyclingData",
+    "DigitalTwin",
+    "ErrorMetrics",
+    "EvaluationResult",
+    "FitResult",
+    "OCVCurve",
+    "OperatingLimits",
+    "SimulationResult",
+    "TheveninModel",
+    "TheveninParameters",
+    "__version__",
+    "compute_error_metrics",
+    "fit_thevenin",
+    "from_dataframe",
+    "load_csv",
+]
