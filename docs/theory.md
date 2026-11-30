@@ -167,6 +167,45 @@ V = \mathrm{OCV}(\mathrm{SOC}) + M h - I R_0 - V_{p1} - V_{p2} - \eta(I, T)
 |---|---|---|
 | \(I_0\) | A | Cell-level exchange current; small-signal charge-transfer resistance \(RT/(F I_0)\) |
 
+## Concentration (diffusion) overpotential
+
+When current flows, the reacting species is depleted at one side of a diffusion layer
+and accumulates at the other. The resulting concentration overpotential builds up
+over a diffusion time and grows steeply as the current approaches a limiting current.
+An optional term represents it with one dimensionless diffusion state \(x\) (the
+relative surface depletion, lumped for the cell):
+
+\[
+\tau_d \frac{dx}{dt} = \frac{I}{I_\mathrm{lim}} - x,
+\qquad
+\eta_c(x, T) = \frac{R T}{F}\,\ln\frac{1 + x}{1 - x} = \frac{2RT}{F}\operatorname{atanh}(x)
+\]
+
+\[
+V = \mathrm{OCV}(\mathrm{SOC}) + M h - I R_0 - V_{p1} - V_{p2} - \eta_{ct} - \eta_c
+\]
+
+- **Sustained current.** Under constant current \(x \to I/I_\mathrm{lim}\). The
+  overpotential diverges as the current approaches the limiting current
+  \(I_\mathrm{lim}\), the classical Nernstian picture of a fully depleted diffusion
+  layer.
+- **Small currents.** \(\eta_c \approx (2RT/F)\,x\): the term is a linear RC branch
+  with resistance \(2RT/(F I_\mathrm{lim})\) and time constant \(\tau_d\).
+- **Exact integration.** The state equation is linear, so it is integrated exactly
+  like an RC branch. The state stays within the range of \(I/I_\mathrm{lim}\) visited,
+  so it can reach \(\pm 1\) only if a current at or above \(I_\mathrm{lim}\) is
+  sustained. There the voltage is undefined and returned as NaN with a warning.
+- **Symmetric.** Charge and discharge use the same \(I_\mathrm{lim}\) and \(\tau_d\);
+  there is no dependence on SOC.
+- **Temperature.** \(T\) is the measured cell temperature, which is therefore required.
+  \(I_\mathrm{lim}\) and \(\tau_d\) can be scheduled on temperature like the other
+  parameters.
+
+| Parameter | Unit | Meaning |
+|---|---|---|
+| \(I_\mathrm{lim}\) | A | Limiting current; small-signal resistance \(2RT/(F I_\mathrm{lim})\) |
+| \(\tau_d\) | s | Diffusion time constant of the depletion |
+
 ## Temperature dependence
 
 `TemperatureDependentParameters` holds one calibrated parameter set per temperature
@@ -212,7 +251,7 @@ curve is never extrapolated.
 | Assumption | Consequence | Planned extension |
 |---|---|---|
 | Temperature is an input (measured), not predicted | Temperature-dependent parameters need the measured cell temperature; no thermal prediction | Lumped thermal model |
-| Circuit elements independent of current; optional charge-transfer term with symmetric kinetics (α = 0.5) and a scalar \(I_0\) | Diffusion-related nonlinearity at high rates and low SOC is not represented | SOC tables, temperature dependence and a Butler-Volmer term available; concentration overpotential not modelled |
+| Circuit elements independent of current; optional charge-transfer term with symmetric kinetics (α = 0.5) and a scalar \(I_0\) | Diffusion-related nonlinearity at high rates and low SOC is not represented | SOC tables, temperature dependence, a Butler-Volmer term and a one-time-constant concentration overpotential available |
 | One or two RC branches | Long diffusion tails are approximated by at most two time constants | Fractional elements |
 | One-state hysteresis with constant M and γ (optional) | No SOC dependence of the hysteresis magnitude, no instantaneous hysteresis | SOC-dependent M |
 | Fixed capacity, Coulombic efficiency 1 | No ageing within a simulation | Degradation models |

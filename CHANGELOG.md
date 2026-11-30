@@ -8,6 +8,21 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- Concentration (diffusion) overpotential: a dimensionless diffusion state x with
+  τ_d dx/dt = I/I_lim − x (integrated exactly) and η_c = (RT/F)·ln((1+x)/(1−x)),
+  using the measured cell temperature. Two new parameters: limiting current `ILIM`
+  (`limiting_current_a`) and diffusion time constant `TAUD` (`diffusion_time_s`).
+  - Supported in constant, SOC-dependent and temperature-dependent parameters, in
+    `fit_thevenin`, `fit_thevenin_soc_dependent`, `fit_thevenin_arrhenius` and
+    `DigitalTwin`.
+  - Where the limiting current is sustained (|x| ≥ 1) the terminal voltage is NaN
+    and an `OperatingLimitWarning` is issued. By default the fitted `ILIM` is bounded
+    below by the largest calibration current (`limiting_current_floor`).
+  - `SimulationResult` reports `diffusion_state` and `concentration_overpotential_v`.
+    `concentration_overpotential` and `integrate_diffusion_state` are exported from
+    `celltwin.models`.
+  - LG HG2 examples include the term (25 °C structure selection; B, C and E at all six
+    temperatures).
 - Current-dependent resistance: optional symmetric Butler-Volmer charge-transfer
   overpotential η = (RT/αF)·asinh(I/2I0), α = 0.5, using the measured cell
   temperature. One new parameter, the cell-level exchange current I0 [A]

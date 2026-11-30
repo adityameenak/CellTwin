@@ -3,6 +3,7 @@
 from celltwin.models.electrical import (
     CHARGE_TRANSFER_SYMBOLS,
     CIRCUIT_SYMBOLS,
+    CONCENTRATION_SYMBOLS,
     HYSTERESIS_SYMBOLS,
     CircuitParameters,
     CircuitValues,
@@ -13,6 +14,8 @@ from celltwin.models.electrical import (
     TheveninModel,
     TheveninParameters,
     charge_transfer_overpotential,
+    concentration_overpotential,
+    integrate_diffusion_state,
 )
 from celltwin.models.ocv import OCVCurve
 from celltwin.models.temperature import (
@@ -24,6 +27,7 @@ from celltwin.models.temperature import (
 __all__ = [
     "CHARGE_TRANSFER_SYMBOLS",
     "CIRCUIT_SYMBOLS",
+    "CONCENTRATION_SYMBOLS",
     "GAS_CONSTANT",
     "HYSTERESIS_SYMBOLS",
     "CircuitParameters",
@@ -38,4 +42,6 @@ __all__ = [
     "TheveninModel",
     "TheveninParameters",
     "charge_transfer_overpotential",
+    "concentration_overpotential",
+    "integrate_diffusion_state",
 ]

@@ -22,6 +22,8 @@ Workflow
 
    B, C, E and F are repeated with a Butler-Volmer charge-transfer term (exchange
    current I0, using the measured cell temperature): B+BV, C+BV, E+BV, F+BV.
+   B+BV, C+BV and E+BV are repeated with a concentration overpotential as well
+   (limiting current ILIM, diffusion time constant TAUD): B+BV+CO, C+BV+CO, E+BV+CO.
 
    Every model uses the test temperature's C/20 OCV and capacity (characterization
    data), the initial SOC 1 and the initial hysteresis state +1, because every test
@@ -64,6 +66,7 @@ from celltwin.estimation import (
     fit_thevenin_arrhenius,
     pseudo_ocv_from_low_rate_test,
 )
+from celltwin.estimation.parameter_fitting import limiting_current_floor
 from celltwin.exceptions import CellTwinWarning, DataValidationError
 from celltwin.visualization import COLORS, SERIES_COLORS, plot_style, plot_voltage_comparison
 
@@ -85,9 +88,13 @@ MODEL_LABELS = {
     "C+BV": "C with Butler-Volmer",
     "E+BV": "E with Butler-Volmer",
     "F+BV": "F with Butler-Volmer",
+    "B+BV+CO": "B with Butler-Volmer and concentration",
+    "C+BV+CO": "C with Butler-Volmer and concentration",
+    "E+BV+CO": "E with Butler-Volmer and concentration",
 }
 STRUCTURE = ["R0", "R1", "C1", "M", "GAMMA"]
 STRUCTURE_BV = [*STRUCTURE, "I0"]
+STRUCTURE_CO = [*STRUCTURE_BV, "ILIM", "TAUD"]
 
 
 def banner(text: str) -> None:
@@ -161,6 +168,17 @@ def main() -> None:
             initial_soc=1.0,
             initial_hysteresis=1.0,
         )
+        cell_co = DigitalTwin(nominal_capacity_ah=ocv.discharge_capacity_ah)
+        cell_co.set_ocv_curve(ocv.curve)
+        cell_co.fit(hppc, parameters=STRUCTURE_CO, initial_soc=1.0, initial_hysteresis=1.0)
+        fit_co = cell_co.fit(
+            hppc,
+            model="thevenin_soc",
+            soc_breakpoints=SOC_BREAKPOINTS,
+            parameters=["R0"],
+            initial_soc=1.0,
+            initial_hysteresis=1.0,
+        )
         cycles, skipped = {}, []
         for name in CYCLES:
             if folder == "25degC" and name in EXCLUDED_AT_25C:
@@ -185,6 +203,8 @@ def main() -> None:
             "parameters": cell.parameters,
             "parameters_bv": cell_bv.parameters,
             "calibration_rmse_bv_mv": 1e3 * fit_bv.metrics.rmse_v,
+            "parameters_co": cell_co.parameters,
+            "calibration_rmse_co_mv": 1e3 * fit_co.metrics.rmse_v,
             "constant": constant,
             "calibration_rmse_mv": 1e3 * fit.metrics.rmse_v,
             "cycles": cycles,
@@ -193,7 +213,11 @@ def main() -> None:
             f"  {folder:8s} cell {calibration_temperature:6.2f} degC | C/20 capacity "
             f"{ocv.discharge_capacity_ah:.3f} Ah | HPPC fit {1e3 * fit.metrics.rmse_v:5.1f} mV "
             f"(with BV {1e3 * fit_bv.metrics.rmse_v:5.1f} mV, I0 "
-            f"{cell_bv.parameters.exchange_current_a:.3f} A) | "
+            f"{cell_bv.parameters.exchange_current_a:.3f} A; with BV and concentration "
+            f"{1e3 * fit_co.metrics.rmse_v:5.1f} mV, ILIM "
+            f"{cell_co.parameters.limiting_current_a:.2f} A (lower bound "
+            f"{limiting_current_floor(hppc.current_a):.2f} A), TAUD "
+            f"{cell_co.parameters.diffusion_time_s:.2f} s) | "
             f"{len(cycles)} test cycles" + (f" | skipped: {', '.join(skipped)}" if skipped else "")
         )
 
@@ -203,6 +227,9 @@ def main() -> None:
     )
     per_temperature_bv = TemperatureDependentParameters(
         temperatures, [per[f]["parameters_bv"] for f in FOLDERS]
+    )
+    per_temperature_co = TemperatureDependentParameters(
+        temperatures, [per[f]["parameters_co"] for f in FOLDERS]
     )
     capacities = {per[f]["temperature"]: per[f]["ocv"].discharge_capacity_ah for f in FOLDERS}
 
@@ -219,6 +246,10 @@ def main() -> None:
         "M [mV]": [1e3 * per[f]["constant"].hysteresis_v for f in FOLDERS],
         "gamma [-]": [per[f]["constant"].hysteresis_rate for f in FOLDERS],
         "I0 (BV model) [A]": [per[f]["parameters_bv"].exchange_current_a for f in FOLDERS],
+        "ILIM (BV + conc. model) [A]": [
+            per[f]["parameters_co"].limiting_current_a for f in FOLDERS
+        ],
+        "TAUD (BV + conc. model) [s]": [per[f]["parameters_co"].diffusion_time_s for f in FOLDERS],
     }
     for label, values in quantities.items():
         arrhenius = fit_arrhenius(temperatures, values)
@@ -285,6 +316,35 @@ def main() -> None:
         + ", ".join(f"{k} {1e3 * m.rmse_v:.1f}" for k, m in global_fit_bv.record_metrics.items())
     )
 
+    started = time.time()
+    global_fit_co = fit_thevenin_arrhenius(
+        list(records.values()),
+        parameters=STRUCTURE_CO,
+        soc_breakpoints=SOC_BREAKPOINTS,
+        initial_guess=per_temperature_co,
+        temperature_grid_c=GRID_C,
+        capacity_points=capacities,
+    )
+    print(
+        f"  with Butler-Volmer and concentration: {time.time() - started:.0f} s, activation "
+        "energies [kJ/mol]: "
+        + ", ".join(
+            f"{k} {v:.1f}" for k, v in global_fit_co.activation_energies_kj_per_mol.items()
+        )
+    )
+    print(
+        "  reference values: "
+        + ", ".join(
+            f"{k} {e.value:.4g} {e.unit}"
+            for k, e in global_fit_co.estimates.items()
+            if k in ("I0", "ILIM", "TAUD")
+        )
+    )
+    print(
+        "  calibration RMSE per record with BV and concentration [mV]: "
+        + ", ".join(f"{k} {1e3 * m.rmse_v:.1f}" for k, m in global_fit_co.record_metrics.items())
+    )
+
     loto: dict[str, TemperatureDependentParameters] = {}
     loto_bv: dict[str, TemperatureDependentParameters] = {}
     if not args.skip_loto:
@@ -347,6 +407,9 @@ def main() -> None:
             "B+BV": per[folder]["parameters_bv"],
             "C+BV": per_temperature_bv,
             "E+BV": global_fit_bv.parameters,
+            "B+BV+CO": per[folder]["parameters_co"],
+            "C+BV+CO": per_temperature_co,
+            "E+BV+CO": global_fit_co.parameters,
         }
         if folder in loto:
             models["F"] = loto[folder]
@@ -425,7 +488,7 @@ def main() -> None:
         fig.suptitle("LG HG2: calibrated parameters versus temperature")
         saved.append((fig, "lg_hg2_temperature_arrhenius.png"))
 
-        fig, (ax, ax_bv) = plt.subplots(1, 2, figsize=(11.5, 4.3), sharey=True)
+        fig, (ax, ax_bv, ax_co) = plt.subplots(1, 3, figsize=(16.0, 4.4), sharey=True)
         markers = {"A": "o", "B": "s", "C": "^", "D": "v", "E": "D", "F": "P"}
         color_of = {key: SERIES_COLORS[k] for k, key in enumerate(markers)}
         styles = {"D": "--", "F": "--"}
@@ -463,7 +526,29 @@ def main() -> None:
                 color=color_of[key],
                 label=f"{key} with BV",
             )
-        for axis in (ax, ax_bv):
+        for key in ("B", "C", "E"):
+            if f"{key}+BV+CO" not in medians.columns:
+                continue
+            ax_co.plot(
+                temperatures,
+                medians[f"{key}+BV"],
+                marker=markers[key],
+                markersize=5,
+                linestyle=":",
+                color=color_of[key],
+                alpha=0.8,
+                label=f"{key} with BV",
+            )
+            ax_co.plot(
+                temperatures,
+                medians[f"{key}+BV+CO"],
+                marker=markers[key],
+                markersize=6,
+                linestyle="-",
+                color=color_of[key],
+                label=f"{key} with BV + concentration",
+            )
+        for axis in (ax, ax_bv, ax_co):
             axis.set_yscale("log")
             axis.yaxis.set_major_locator(LogLocator(subs=(1.0, 2.0, 5.0)))
             axis.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
@@ -474,6 +559,8 @@ def main() -> None:
         ax_bv.set_title("Effect of the Butler-Volmer term")
         ax.legend(loc="upper right", fontsize=7.5)
         ax_bv.legend(loc="upper right", fontsize=7.5, ncol=2)
+        ax_co.set_title("Adding a concentration overpotential")
+        ax_co.legend(loc="upper right", fontsize=7.5)
         fig.suptitle("LG HG2: prediction error versus temperature")
         saved.append((fig, "lg_hg2_temperature_rmse.png"))
 

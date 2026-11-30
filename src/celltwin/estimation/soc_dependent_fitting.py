@@ -60,6 +60,7 @@ from celltwin.estimation.parameter_fitting import (
     _check_branch_order,
     _diagnose,
     fit_thevenin,
+    limiting_current_floor,
 )
 from celltwin.exceptions import (
     CellTwinWarning,
@@ -76,6 +77,8 @@ from celltwin.models.electrical import (
     TheveninModel,
     TheveninParameters,
     charge_transfer_overpotential,
+    concentration_overpotential,
+    integrate_diffusion_state,
     integrate_hysteresis,
     integrate_polarization,
     integrate_soc_change,
@@ -87,7 +90,7 @@ SOC_DEPENDENT_SYMBOLS: tuple[str, ...] = CIRCUIT_SYMBOLS
 """Circuit elements that can be tabulated over SOC (R0, R1, C1, R2, C2)."""
 
 SCALAR_SYMBOLS: tuple[str, ...] = SCALAR_PARAMETER_SYMBOLS
-"""Parameters always estimated as scalars (M, GAMMA, I0)."""
+"""Parameters always estimated as scalars (M, GAMMA, I0, ILIM, TAUD)."""
 
 
 def breakpoint_name(symbol: str, soc: float) -> str:
@@ -208,6 +211,10 @@ def fit_thevenin_soc_dependent(
     n_breakpoints = breakpoints.size
 
     all_bounds = {s: DEFAULT_BOUNDS[s] for s in allowed}
+    all_bounds["ILIM"] = (
+        max(DEFAULT_BOUNDS["ILIM"][0], limiting_current_floor(current)),
+        DEFAULT_BOUNDS["ILIM"][1],
+    )
     for key, pair in (bounds or {}).items():
         if key not in allowed:
             raise ParameterError(f"Unknown parameter {key!r} in bounds.")
@@ -249,6 +256,8 @@ def fit_thevenin_soc_dependent(
             structure += ["M", "GAMMA"]
         if "I0" in symbols:
             structure += ["I0"]
+        if set(symbols) & {"ILIM", "TAUD"}:
+            structure += ["ILIM", "TAUD"]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", CellTwinWarning)
             base = fit_thevenin(
@@ -287,11 +296,13 @@ def fit_thevenin_soc_dependent(
     has_rc2 = start.n_rc == 2
     has_hysteresis = start.has_hysteresis
     has_charge_transfer = start.has_charge_transfer
+    has_concentration = start.has_concentration
     cell_temperature = None
-    if has_charge_transfer:
+    if has_charge_transfer or has_concentration:
         if temperature_c is None:
             raise ParameterError(
-                "temperature_c is required when the model includes the Butler-Volmer term (I0)."
+                "temperature_c is required when the model includes the Butler-Volmer term "
+                "(I0) or the concentration overpotential (ILIM, TAUD)."
             )
         cell_temperature = np.array(
             np.broadcast_to(np.asarray(temperature_c, dtype=float), time.shape)
@@ -400,6 +411,13 @@ def fit_thevenin_soc_dependent(
             model_voltage = model_voltage - charge_transfer_overpotential(
                 current, sc["I0"], cell_temperature
             )
+        if has_concentration:
+            diffusion = integrate_diffusion_state(
+                time, current, sc["ILIM"], sc["TAUD"], 0.0, current_interpolation
+            )
+            model_voltage = model_voltage - concentration_overpotential(
+                diffusion, cell_temperature
+            )  # type: ignore[arg-type]
         return model_voltage
 
     def residuals(x: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -443,6 +461,8 @@ def fit_thevenin_soc_dependent(
         hysteresis_v=final_scalars.get("M"),
         hysteresis_rate=final_scalars.get("GAMMA"),
         exchange_current_a=final_scalars.get("I0"),
+        limiting_current_a=final_scalars.get("ILIM"),
+        diffusion_time_s=final_scalars.get("TAUD"),
     )
 
     def by_name(t: Mapping[str, NDArray[np.float64]], sc: Mapping[str, float]) -> dict[str, float]:

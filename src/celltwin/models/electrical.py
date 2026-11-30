@@ -99,6 +99,29 @@ effective resistance decreases with current, as observed for kinetically limited
 cells, especially at low temperature. A model with :math:`I_0` therefore requires
 ``temperature_c`` in :meth:`TheveninModel.simulate`.
 
+Concentration (diffusion) overpotential
+---------------------------------------
+Optionally a concentration overpotential is added. A dimensionless diffusion state
+:math:`x` (the relative depletion of the reacting species at the electrode surface,
+lumped for the cell) follows the current with a first-order lag:
+
+.. math::
+
+    \tau_d \frac{dx}{dt} = \frac{I}{I_{lim}} - x, \qquad
+    \eta_{c}(x, T) = \frac{R T}{F}\,\ln\frac{1 + x}{1 - x}
+                   = \frac{2 R T}{F}\,\operatorname{atanh}(x)
+
+with limiting current :math:`I_{lim}` [A] and diffusion time constant
+:math:`\tau_d` [s]. Under a sustained current :math:`x \to I / I_{lim}`; the
+overpotential grows without bound as the current approaches the limiting current, as
+in the classical Nernstian description of a depleted diffusion layer. For small
+:math:`x` it is a linear RC branch with resistance :math:`2RT/(F I_{lim})` and time
+constant :math:`\tau_d`. The state equation is linear and integrated exactly like an RC
+branch, so :math:`x` stays inside the range of :math:`I/I_{lim}` visited. Where
+:math:`|x| \ge 1` (the limiting current was sustained) the overpotential is undefined
+and the terminal voltage is returned as NaN. A model with :math:`I_{lim}` requires
+``temperature_c``.
+
 Physical assumptions
 --------------------
 * Isothermal: parameters do not depend on temperature.
@@ -110,7 +133,8 @@ Physical assumptions
 * Hysteresis, if enabled, has a constant magnitude M and rate gamma, is symmetric
   about the OCV curve, and has no instantaneous component.
 * The charge-transfer term, if enabled, is symmetric (alpha = 0.5) and instantaneous;
-  all other circuit elements are linear (current-independent).
+  the concentration term, if enabled, has one diffusion time constant and is
+  symmetric in charge and discharge; all other circuit elements are linear.
 * Capacity is fixed, and Coulombic efficiency is 1 in the SOC equation.
 """
 
@@ -141,6 +165,8 @@ PARAMETER_ATTRIBUTES: dict[str, str] = {
     "M": "hysteresis_v",
     "GAMMA": "hysteresis_rate",
     "I0": "exchange_current_a",
+    "ILIM": "limiting_current_a",
+    "TAUD": "diffusion_time_s",
 }
 """Map from conventional symbols to parameter attribute names."""
 
@@ -153,8 +179,13 @@ PARAMETER_UNITS: dict[str, str] = {
     "M": "V",
     "GAMMA": "-",
     "I0": "A",
+    "ILIM": "A",
+    "TAUD": "s",
     "SOC0": "-",
-    **{f"EA_{symbol}": "kJ/mol" for symbol in ("R0", "R1", "C1", "R2", "C2", "M", "GAMMA", "I0")},
+    **{
+        f"EA_{symbol}": "kJ/mol"
+        for symbol in ("R0", "R1", "C1", "R2", "C2", "M", "GAMMA", "I0", "ILIM", "TAUD")
+    },
 }
 """Units by symbol; ``EA_<symbol>`` are activation energies of the Arrhenius fit."""
 
@@ -167,7 +198,12 @@ HYSTERESIS_SYMBOLS: tuple[str, ...] = ("M", "GAMMA")
 CHARGE_TRANSFER_SYMBOLS: tuple[str, ...] = ("I0",)
 """Butler-Volmer exchange current (scalar)."""
 
-SCALAR_PARAMETER_SYMBOLS: tuple[str, ...] = HYSTERESIS_SYMBOLS + CHARGE_TRANSFER_SYMBOLS
+CONCENTRATION_SYMBOLS: tuple[str, ...] = ("ILIM", "TAUD")
+"""Concentration overpotential: limiting current and diffusion time constant (scalars)."""
+
+SCALAR_PARAMETER_SYMBOLS: tuple[str, ...] = (
+    HYSTERESIS_SYMBOLS + CHARGE_TRANSFER_SYMBOLS + CONCENTRATION_SYMBOLS
+)
 """Parameters that are scalars even in SOC-dependent parameter sets."""
 
 FARADAY_CONSTANT = 96485.33212
@@ -191,6 +227,46 @@ def charge_transfer_overpotential(
     scale = MOLAR_GAS_CONSTANT * temperature_k / (CHARGE_TRANSFER_ALPHA * FARADAY_CONSTANT)
     return scale * np.arcsinh(
         np.asarray(current_a, dtype=float) / (2.0 * np.asarray(exchange_current_a, dtype=float))
+    )
+
+
+def concentration_overpotential(
+    diffusion_state: ArrayLike, temperature_c: ArrayLike
+) -> NDArray[np.float64]:
+    """Concentration overpotential ``(RT / F) ln((1 + x) / (1 - x))`` [V].
+
+    Positive for a positive (discharge) diffusion state; NaN where ``|x| >= 1`` (the
+    limiting current was sustained, so the overpotential is undefined). Inputs
+    broadcast.
+    """
+    x = np.asarray(diffusion_state, dtype=float)
+    temperature_k = np.asarray(temperature_c, dtype=float) + 273.15
+    inside = np.abs(x) < 1.0
+    safe = np.where(inside, x, 0.0)
+    eta = (
+        MOLAR_GAS_CONSTANT * temperature_k / FARADAY_CONSTANT * (np.log1p(safe) - np.log1p(-safe))
+    )
+    return np.where(inside, eta, np.nan)
+
+
+def integrate_diffusion_state(
+    time_s: NDArray[np.float64],
+    current_a: NDArray[np.float64],
+    limiting_current_a: float | NDArray[np.float64],
+    diffusion_time_s: float | NDArray[np.float64],
+    initial_state: float = 0.0,
+    interpolation: CurrentInterpolation = "zoh",
+) -> NDArray[np.float64]:
+    """Exact discrete-time solution of ``tau_d dx/dt = I / I_lim - x``.
+
+    The same linear first-order system as an RC branch with ``R = 1 / I_lim`` and
+    ``C = tau_d * I_lim``. Parameters are scalars or arrays with one value per
+    sampling interval.
+    """
+    resistance = 1.0 / np.asarray(limiting_current_a, dtype=float)
+    capacitance = np.asarray(diffusion_time_s, dtype=float) / resistance
+    return integrate_polarization(
+        time_s, current_a, resistance, capacitance, initial_state, interpolation
     )
 
 
@@ -253,6 +329,10 @@ class TheveninParameters:
         Optional Butler-Volmer exchange current I0 [A] of the instantaneous
         charge-transfer overpotential (see module documentation). Requires the cell
         temperature in simulation.
+    limiting_current_a, diffusion_time_s
+        Optional concentration overpotential: limiting current I_lim [A] and diffusion
+        time constant tau_d [s] (see module documentation). Both or neither; requires
+        the cell temperature in simulation.
     """
 
     r0_ohm: float
@@ -264,6 +344,8 @@ class TheveninParameters:
     hysteresis_v: float | None = None
     hysteresis_rate: float | None = None
     exchange_current_a: float | None = None
+    limiting_current_a: float | None = None
+    diffusion_time_s: float | None = None
 
     def __post_init__(self) -> None:
         for field in fields(self):
@@ -277,6 +359,12 @@ class TheveninParameters:
             self.hysteresis_rate,
             ("hysteresis_v", "hysteresis_rate"),
             "hysteresis model",
+        )
+        _check_pair(
+            self.limiting_current_a,
+            self.diffusion_time_s,
+            ("limiting_current_a", "diffusion_time_s"),
+            "concentration overpotential",
         )
 
     @property
@@ -295,9 +383,14 @@ class TheveninParameters:
         return self.exchange_current_a is not None
 
     @property
+    def has_concentration(self) -> bool:
+        """True if the concentration overpotential is active."""
+        return self.limiting_current_a is not None
+
+    @property
     def needs_temperature(self) -> bool:
         """True if simulation needs the cell temperature."""
-        return self.has_charge_transfer
+        return self.has_charge_transfer or self.has_concentration
 
     @property
     def symbols(self) -> tuple[str, ...]:
@@ -386,6 +479,8 @@ class SOCDependentParameters:
         Optional scalar hysteresis magnitude M [V] and rate gamma [-]; both or neither.
     exchange_current_a
         Optional scalar Butler-Volmer exchange current I0 [A].
+    limiting_current_a, diffusion_time_s
+        Optional scalar concentration-overpotential parameters [A, s]; both or neither.
     """
 
     soc_breakpoints: NDArray[np.float64]
@@ -398,6 +493,8 @@ class SOCDependentParameters:
     hysteresis_v: float | None = None
     hysteresis_rate: float | None = None
     exchange_current_a: float | None = None
+    limiting_current_a: float | None = None
+    diffusion_time_s: float | None = None
 
     def __post_init__(self) -> None:
         soc = _readonly(self.soc_breakpoints, "soc_breakpoints")
@@ -415,6 +512,12 @@ class SOCDependentParameters:
             ("hysteresis_v", "hysteresis_rate"),
             "hysteresis model",
         )
+        _check_pair(
+            self.limiting_current_a,
+            self.diffusion_time_s,
+            ("limiting_current_a", "diffusion_time_s"),
+            "concentration overpotential",
+        )
         for name in ("r0_ohm", "r1_ohm", "c1_farad", "r2_ohm", "c2_farad"):
             if getattr(self, name) is None:
                 continue
@@ -427,7 +530,13 @@ class SOCDependentParameters:
                 raise ParameterError(f"{name} values must be positive and finite.")
             object.__setattr__(self, name, values)
         object.__setattr__(self, "capacity_ah", _positive_scalar(self.capacity_ah, "capacity_ah"))
-        for name in ("hysteresis_v", "hysteresis_rate", "exchange_current_a"):
+        for name in (
+            "hysteresis_v",
+            "hysteresis_rate",
+            "exchange_current_a",
+            "limiting_current_a",
+            "diffusion_time_s",
+        ):
             if getattr(self, name) is not None:
                 object.__setattr__(self, name, _positive_scalar(getattr(self, name), name))
 
@@ -452,6 +561,8 @@ class SOCDependentParameters:
             hysteresis_v=parameters.hysteresis_v,
             hysteresis_rate=parameters.hysteresis_rate,
             exchange_current_a=parameters.exchange_current_a,
+            limiting_current_a=parameters.limiting_current_a,
+            diffusion_time_s=parameters.diffusion_time_s,
         )
 
     def resampled(self, soc_breakpoints: ArrayLike) -> SOCDependentParameters:
@@ -469,6 +580,8 @@ class SOCDependentParameters:
             hysteresis_v=self.hysteresis_v,
             hysteresis_rate=self.hysteresis_rate,
             exchange_current_a=self.exchange_current_a,
+            limiting_current_a=self.limiting_current_a,
+            diffusion_time_s=self.diffusion_time_s,
         )
 
     @property
@@ -487,9 +600,14 @@ class SOCDependentParameters:
         return self.exchange_current_a is not None
 
     @property
+    def has_concentration(self) -> bool:
+        """True if the concentration overpotential is active."""
+        return self.limiting_current_a is not None
+
+    @property
     def needs_temperature(self) -> bool:
         """True if simulation needs the cell temperature."""
-        return self.has_charge_transfer
+        return self.has_charge_transfer or self.has_concentration
 
     @property
     def symbols(self) -> tuple[str, ...]:
@@ -568,6 +686,8 @@ class SOCDependentParameters:
             "hysteresis_v": self.hysteresis_v,
             "hysteresis_rate": self.hysteresis_rate,
             "exchange_current_a": self.exchange_current_a,
+            "limiting_current_a": self.limiting_current_a,
+            "diffusion_time_s": self.diffusion_time_s,
         }
 
     @classmethod
@@ -588,6 +708,8 @@ class SOCDependentParameters:
             hysteresis_v=values.get("hysteresis_v"),
             hysteresis_rate=values.get("hysteresis_rate"),
             exchange_current_a=values.get("exchange_current_a"),
+            limiting_current_a=values.get("limiting_current_a"),
+            diffusion_time_s=values.get("diffusion_time_s"),
         )
 
 
@@ -677,6 +799,12 @@ class SimulationResult:
         Hysteresis voltage ``M * h`` as simulated (M may vary with temperature).
     charge_transfer_overpotential_v
         Butler-Volmer charge-transfer overpotential [V] (None without that term).
+    diffusion_state
+        Dimensionless diffusion state x of the concentration overpotential (None
+        without that term).
+    concentration_overpotential_v
+        Concentration overpotential [V]; NaN where ``|x| >= 1`` (None without that
+        term).
     """
 
     time_s: NDArray[np.float64]
@@ -693,6 +821,8 @@ class SimulationResult:
     temperature_c: NDArray[np.float64] | None = None
     hysteresis_voltage_series_v: NDArray[np.float64] | None = None
     charge_transfer_overpotential_v: NDArray[np.float64] | None = None
+    diffusion_state: NDArray[np.float64] | None = None
+    concentration_overpotential_v: NDArray[np.float64] | None = None
 
     def __len__(self) -> int:
         return self.time_s.size
@@ -726,6 +856,9 @@ class SimulationResult:
             columns["temperature_c"] = self.temperature_c
         if self.charge_transfer_overpotential_v is not None:
             columns["charge_transfer_overpotential_v"] = self.charge_transfer_overpotential_v
+        if self.diffusion_state is not None:
+            columns["diffusion_state"] = self.diffusion_state
+            columns["concentration_overpotential_v"] = self.concentration_overpotential_v  # type: ignore[assignment]
         return pd.DataFrame(columns)
 
 
@@ -931,7 +1064,7 @@ class TheveninModel:
             Cell temperature [degC], one value per sample or a scalar. Required for
             temperature-dependent parameters, which follow it sample by sample (the
             capacity is evaluated at the first sample), and for models with a
-            Butler-Volmer term. Ignored otherwise.
+            Butler-Volmer or concentration term. Ignored otherwise.
 
         Returns
         -------
@@ -962,11 +1095,11 @@ class TheveninModel:
             capacity = p.capacity_at(float(temperature[0]))
         else:
             capacity = p.capacity_ah
-            if p.has_charge_transfer:
+            if p.needs_temperature:
                 if temperature_c is None:
                     raise ParameterError(
                         "temperature_c is required for models with a charge-transfer "
-                        "(Butler-Volmer) term."
+                        "(Butler-Volmer) or concentration term."
                     )
                 temperature = np.array(
                     np.broadcast_to(np.asarray(temperature_c, dtype=float), time.shape)
@@ -993,6 +1126,8 @@ class TheveninModel:
         hysteresis_rate: Any = getattr(p, "hysteresis_rate", None)
         hysteresis_magnitude: Any = getattr(p, "hysteresis_v", None)
         exchange_current: Any = getattr(p, "exchange_current_a", None)
+        limiting_current: Any = getattr(p, "limiting_current_a", None)
+        diffusion_time: Any = getattr(p, "diffusion_time_s", None)
         r0: float | NDArray[np.float64]
         if isinstance(p, TemperatureDependentParameters):
             at_samples = p.evaluate(soc, temperature)
@@ -1007,6 +1142,8 @@ class TheveninModel:
             hysteresis_rate = at_intervals.hysteresis_rate
             hysteresis_magnitude = at_samples.hysteresis_v
             exchange_current = at_samples.exchange_current_a
+            limiting_current = at_intervals.limiting_current_a
+            diffusion_time = at_intervals.diffusion_time_s
         elif isinstance(p, TheveninParameters):
             r0 = p.r0_ohm
             branches = [(p.r1_ohm, p.c1_farad)]
@@ -1044,6 +1181,13 @@ class TheveninModel:
         terminal = ocv + hysteresis_voltage - current * r0 - polarization
         if overpotential is not None:
             terminal = terminal - overpotential
+        diffusion_state = concentration = None
+        if limiting_current is not None:
+            diffusion_state = integrate_diffusion_state(
+                time, current, limiting_current, diffusion_time, 0.0, self.current_interpolation
+            )
+            concentration = concentration_overpotential(diffusion_state, temperature)  # type: ignore[arg-type]
+            terminal = terminal - concentration
 
         event = self._first_limit_event(time, soc, terminal)
         truncated = False
@@ -1065,10 +1209,22 @@ class TheveninModel:
                     temperature = temperature[:end]
                 if overpotential is not None:
                     overpotential = overpotential[:end]
+                if diffusion_state is not None:
+                    diffusion_state = diffusion_state[:end]
+                    concentration = concentration[:end]  # type: ignore[index]
                 truncated = True
             elif on_limit == "warn":
                 warnings.warn(str(event), OperatingLimitWarning, stacklevel=2)
 
+        if diffusion_state is not None and on_limit != "ignore":
+            exceeded = int(np.sum(np.abs(diffusion_state) >= 1.0))
+            if exceeded:
+                warnings.warn(
+                    f"The limiting current of the concentration overpotential was sustained "
+                    f"at {exceeded} sample(s); terminal voltage is undefined (NaN) there.",
+                    OperatingLimitWarning,
+                    stacklevel=2,
+                )
         undefined = np.isnan(ocv)
         if undefined.any() and on_limit != "ignore":
             warnings.warn(
@@ -1095,6 +1251,8 @@ class TheveninModel:
                 np.asarray(hysteresis_voltage) if hysteresis_state is not None else None
             ),
             charge_transfer_overpotential_v=overpotential,
+            diffusion_state=diffusion_state,
+            concentration_overpotential_v=concentration,
         )
 
     def _first_limit_event(
