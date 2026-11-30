@@ -70,6 +70,8 @@ class TemperatureValues:
     hysteresis_v: NDArray[np.float64] | None
     hysteresis_rate: NDArray[np.float64] | None
     exchange_current_a: NDArray[np.float64] | None = None
+    limiting_current_a: NDArray[np.float64] | None = None
+    diffusion_time_s: NDArray[np.float64] | None = None
 
 
 def _structure(parameters: CircuitParameters) -> tuple[Any, ...]:
@@ -83,6 +85,7 @@ def _structure(parameters: CircuitParameters) -> tuple[Any, ...]:
         parameters.n_rc,
         parameters.has_hysteresis,
         parameters.has_charge_transfer,
+        parameters.has_concentration,
         breakpoints,
     )
 
@@ -124,7 +127,7 @@ class TemperatureDependentParameters:
         reference = _structure(sets[0])
         if any(_structure(p) != reference for p in sets[1:]):
             raise ParameterError(
-                "All parameter sets must share type, number of RC branches, hysteresis and "
+                "All parameter sets must share type, number of RC branches, optional terms and "
                 "SOC breakpoints."
             )
         self.temperatures_c = temperatures
@@ -147,6 +150,11 @@ class TemperatureDependentParameters:
     def has_charge_transfer(self) -> bool:
         """True if the Butler-Volmer charge-transfer term is active."""
         return self.parameter_sets[0].has_charge_transfer
+
+    @property
+    def has_concentration(self) -> bool:
+        """True if the concentration overpotential is active."""
+        return self.parameter_sets[0].has_concentration
 
     @property
     def needs_temperature(self) -> bool:
@@ -218,6 +226,8 @@ class TemperatureDependentParameters:
             hysteresis_v=combine(scalar("hysteresis_v")),
             hysteresis_rate=combine(scalar("hysteresis_rate")),
             exchange_current_a=combine(scalar("exchange_current_a")),
+            limiting_current_a=combine(scalar("limiting_current_a")),
+            diffusion_time_s=combine(scalar("diffusion_time_s")),
         )
 
     def at_temperature(self, temperature_c: float) -> CircuitParameters:
@@ -246,6 +256,14 @@ class TemperatureDependentParameters:
                     if values.exchange_current_a is None
                     else float(values.exchange_current_a[0])
                 ),
+                limiting_current_a=(
+                    None
+                    if values.limiting_current_a is None
+                    else float(values.limiting_current_a[0])
+                ),
+                diffusion_time_s=(
+                    None if values.diffusion_time_s is None else float(values.diffusion_time_s[0])
+                ),
             )
         values = self.evaluate(np.zeros(1), np.full(1, temperature_c))
 
@@ -262,6 +280,8 @@ class TemperatureDependentParameters:
             hysteresis_v=one(values.hysteresis_v),
             hysteresis_rate=one(values.hysteresis_rate),
             exchange_current_a=one(values.exchange_current_a),
+            limiting_current_a=one(values.limiting_current_a),
+            diffusion_time_s=one(values.diffusion_time_s),
         )
 
     def without(self, temperature_c: float) -> TemperatureDependentParameters:

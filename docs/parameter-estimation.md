@@ -151,6 +151,27 @@ charge-transfer resistance half the initial R0.
 - **Temperature.** Because I0 is thermally activated, the term matters most at low
   temperature, where it is small and the curvature is large.
 
+## Concentration overpotential
+
+Add `ILIM` and `TAUD` to the estimated symbols (they come as a pair) to include the
+concentration overpotential (see [Model theory](theory.md)). Both are scalars,
+estimated in log space, and the fit needs the measured cell temperature. Defaults:
+`ILIM` three times the largest current magnitude and `TAUD = 10 s`.
+
+- **Lower bound of ILIM.** Unless you pass `bounds={"ILIM": ...}`, the lower bound is
+  raised to just above the largest current magnitude in the calibration record
+  (`limiting_current_floor`). The diffusion state then stays inside (−1, 1), so the
+  model is defined at every calibration sample. The cell delivered those currents
+  without the voltage collapse a sustained limiting current implies. An estimate on
+  this bound means the data favour stronger curvature than the form allows at those
+  currents.
+- **Global Arrhenius fit.** `ILIM` and `TAUD` get an activation energy each.
+  Parameter values that would make the voltage undefined in a record receive a 1 V
+  residual at those samples.
+- **Identifiability.** At small currents the term is an RC branch with τ = TAUD; it
+  is separable from the first RC branch only if the time constants differ and the
+  data excite the non-linearity (currents of a substantial fraction of ILIM).
+
 ## Temperature dependence
 
 Two routes are available.

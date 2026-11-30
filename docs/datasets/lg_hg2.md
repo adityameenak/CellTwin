@@ -157,9 +157,9 @@ fractionally above 1, where the OCV is undefined and is not extrapolated.
 - After each cycle the model relaxes 50–60 mV above the measured voltage (US06).
   Hysteresis and slow diffusion are missing from the model.
 
-### Model structure: SOC tables, hysteresis, a second RC branch, Butler-Volmer
+### Model structure: SOC tables, hysteresis, a second RC branch, non-linear terms
 
-Ten candidate models were fitted on the same HPPC test, starting from the
+Twelve candidate models were fitted on the same HPPC test, starting from the
 constant-parameter fit where relevant. SOC tables use breakpoints at SOC 0, 0.05, 0.1,
 0.2, …, 1.0. Every test starts after a full CC-CV charge, so the initial hysteresis
 state is +1. The candidate with the lowest median RMSE on four **tuning** cycles
@@ -178,6 +178,8 @@ state is +1. The candidate with the lowest median RMSE on four **tuning** cycles
 | 2RC + hysteresis | 20.8 mV | 6 | 37.9 mV | 32.7 mV | 51.7 mV | R2 43.4 mΩ, τ2 123 s, M 21.8 mV, γ 3.0 |
 | 1RC + hysteresis + Butler-Volmer | 21.3 mV | 5 | 29.7 mV | 17.8 mV | 57.5 mV | R0 16.7 mΩ, R1 29.9 mΩ, τ1 50 s, M 22.0 mV, γ 3.2, I0 3.71 A |
 | 1RC + hysteresis + Butler-Volmer, R0 table | 19.7 mV | 12 | 28.3 mV | 15.7 mV | 56.3 mV | as above, R0 tabulated |
+| 1RC + hysteresis + Butler-Volmer + concentration | 20.8 mV | 7 | 33.3 mV | 25.5 mV | 55.1 mV | R0 15.3 mΩ, R1 36.4 mΩ, τ1 80 s, M 22.0 mV, γ 3.0, I0 3.26 A, I<sub>lim</sub> 20.03 A, τ<sub>d</sub> 4.72 s |
+| 1RC + hysteresis + Butler-Volmer + concentration, R0 table | 19.2 mV | 12 | 31.7 mV | 23.3 mV | 54.1 mV | as above, R0 tabulated |
 
 Test cycles (not used for calibration or selection):
 
@@ -237,6 +239,11 @@ only; selection never uses them.
   64.4 mV) but higher above it (13.9 vs 11.8 mV). At 25 °C the voltage-current
   relation of this cell is close enough to linear that the extra term does not pay
   off. It does at low temperature (next section).
+- **A concentration overpotential** (on top of the Butler-Volmer term) is not selected
+  either: tuning median 31.7 mV against 27.5 mV. It lowers the error below SOC 0.2
+  (tuning 54.1 vs 57.1 mV; test, information only, 55.2 vs 64.4 mV) but raises it
+  above SOC 0.2 (test 21.3 vs 11.8 mV). The fitted limiting current, 20.03 A, is only
+  slightly above the largest HPPC current (18.0 A).
 
 ![SOC-dependent 1RC parameters](../images/lg_hg2_soc_parameters.png)
 
@@ -264,7 +271,7 @@ dynamics.
 
 ## Results from −20 to 40 °C (temperature-dependent parameters)
 
-Produced by `python examples/lg_hg2_temperature.py` (about 6.5 minutes; `--skip-loto`
+Produced by `python examples/lg_hg2_temperature.py` (about 10 minutes; `--skip-loto`
 skips the leave-one-temperature-out fits).
 
 ### Characterization and calibration per temperature
@@ -347,7 +354,8 @@ as material properties.
 ### Prediction of drive cycles not used for calibration
 
 Six models were evaluated on the same test cycles, and B, C, E and F again with the
-Butler-Volmer term (B+BV, C+BV, E+BV, F+BV). Every model used the test
+Butler-Volmer term (B+BV, C+BV, E+BV, F+BV), and B+BV, C+BV and E+BV with an added
+concentration overpotential (B+BV+CO, C+BV+CO, E+BV+CO; results further below). Every model used the test
 temperature's C/20 OCV and capacity, initial SOC 1 and initial hysteresis +1. No model
 was selected using these results, so the table is a comparison, not an unbiased error
 estimate for a "best" model chosen from it.
@@ -409,8 +417,8 @@ estimate for a "best" model chosen from it.
   fit (E → E+BV) it falls from 113.1 to 82.7 mV at −20 °C and from 77.6 to 62.0 mV at
   −10 °C.
 - **The global fit benefits most.** E+BV is lower than E at all six temperatures. It
-  has the lowest median of all ten models at −20, −10 and 25 °C, and is within 5 mV
-  of the lowest at 0 °C (F: 35.1 mV).
+  has the lowest median of the ten models without a concentration term at −20, −10
+  and 25 °C, and is within 5 mV of the lowest at 0 °C (F: 35.1 mV).
 - **It is neutral or slightly worse at 10 °C and above** for the per-temperature
   models (B, C: within ±1.6 mV), consistent with I0 being large there and the
   voltage-current relation nearly linear. The 25 °C structure selection reached the
@@ -428,11 +436,63 @@ estimate for a "best" model chosen from it.
 
 ![US06 at -20 °C, model C](../images/lg_hg2_temperature_us06_n20.png)
 
+**Effect of a concentration overpotential** (added to B+BV, C+BV and E+BV; models
+B+BV+CO, C+BV+CO, E+BV+CO).
+
+| Median RMSE [mV] | −20 °C | −10 °C | 0 °C | 10 °C | 25 °C | 40 °C |
+|---|---|---|---|---|---|---|
+| B+BV | 115.6 | 81.3 | 49.5 | 29.1 | 28.3 | 22.0 |
+| B+BV+CO | 120.9 | 71.1 | 44.1 | 34.0 | 29.2 | 24.3 |
+| C+BV | 91.8 | 84.6 | 47.8 | 28.1 | 28.1 | 22.2 |
+| C+BV+CO | 87.1 | 73.4 | 41.4 | 32.1 | 28.5 | 24.3 |
+| E+BV | 82.7 | 62.0 | 40.0 | 35.5 | 25.3 | 25.6 |
+| E+BV+CO | 83.3 | 60.9 | 37.5 | 33.2 | 23.8 | 26.3 |
+
+| US06 RMSE [mV] | −20 °C | −10 °C | 0 °C | 10 °C | 25 °C | 40 °C |
+|---|---|---|---|---|---|---|
+| C+BV | 134.6 | 114.3 | 63.6 | 41.7 | 28.8 | 28.3 |
+| C+BV+CO | 133.0 | 101.5 | 53.3 | 55.4 | 41.3 | 38.2 |
+| E+BV | 119.4 | 101.0 | 65.5 | 51.3 | 24.4 | 32.7 |
+| E+BV+CO | 121.9 | 96.5 | 60.7 | 47.3 | 21.4 | 32.3 |
+
+- **Per-temperature calibrations.** The term lowers the median at −10 and 0 °C by
+  11–13 % (B and C) but raises it at 10 and 40 °C by 9–17 %; above SOC 0.2 at 25
+  and 40 °C the error rises from 13.5–14.4 to about 21 mV. At −20 °C it is mixed (C:
+  −5 %; B: +5 %).
+- **The fitted limiting current sits on its lower bound** (just above the largest
+  HPPC current) at −20, −10, 0 and 10 °C: 6.01, 12.01, 18.02 and 17.42 A. Within this
+  form the data favour more curvature than a limiting current above the applied
+  currents allows, which suggests the Nernstian shape (curvature growing towards the
+  limiting current) does not match the cell's behaviour. The diffusion time constant
+  is 3.2–5.1 s at all temperatures.
+- **Global Arrhenius fit.** E+BV+CO took 80 s. It lowers the calibration RMSE at
+  every temperature (28.2, 30.4, 25.0, 33.3, 20.7 and 23.7 mV) and the test median
+  at −10 to 25 °C by 1.8–6.5 %, but not at −20 or 40 °C (within 1 mV). Its limiting
+  current is essentially independent of temperature (18.65 A, E<sub>a</sub> 0.6 kJ/mol),
+  so at low temperature the term is nearly linear: a fast RC branch whose time
+  constant rises steeply when cold (1.04 s at 5.6 °C, E<sub>a</sub> 49.7 kJ/mol).
+- **The largest cold-temperature error is not reduced.** US06 at −20 °C stays at
+  122–133 mV (C, E). The concentration term gives a moderate gain at −10 and 0 °C
+  only.
+
+**Diagnostic: where the cold error comes from.** An exploratory analysis (not part of
+the shipped examples) compared C+BV with the −20 °C HPPC data inside each 10 s
+discharge pulse. Simulated minus measured voltage drifts from start to end of the
+pulse by about +15, +29, +39 and +58 mV at 0.8, 1.5, 3 and 6 A. The model's
+instantaneous drop is too large and its build-up over the first seconds too small,
+and the build-up grows less than proportionally with current. A Nernstian
+concentration term grows *more* than proportionally, consistent with its limited
+benefit here. A charge-transfer element with its own dynamics (double-layer
+capacitance in parallel with the Butler-Volmer element) has the right qualitative
+shape; an exploratory constant-parameter prototype of it gave mixed results (better at
+−10 and 0 °C, worse at −20 and 25 °C), so it is not part of CellTwin.
+
 ### Next steps indicated by these results
 
-- **Current-dependent resistance beyond charge transfer**: the Butler-Volmer term
-  (done) helps at low temperature but leaves the largest −20 °C US06 residuals; a
-  concentration-overpotential or SOC-dependent I0 term is the next candidate.
+- **Current-dependent dynamics beyond the tested terms**: the Butler-Volmer and
+  concentration terms (both done) help at −10 and 0 °C but leave the largest −20 °C
+  US06 residuals. The pulse diagnostic points to a dynamic charge-transfer element
+  (double-layer capacitance) or an SOC-dependent exchange current as candidates.
 - **Smoother temperature dependence for the dynamic parameters**: for example,
   Arrhenius laws for resistances combined with SOC tables, or regularization across
   temperature instead of independent fits.

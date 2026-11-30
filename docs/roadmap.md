@@ -10,9 +10,10 @@ each dataset's licence verified, and a validation report on real cells.
 
 ## 2. Richer equivalent-circuit models
 Done: 2RC models, SOC- and temperature-dependent parameters, one-state OCV hysteresis,
-a Butler-Volmer charge-transfer term, OCV extraction from low-rate data. Next:
-concentration overpotential or SOC-dependent exchange current, OCV extraction from GITT
-data, fitting the initial polarization.
+a Butler-Volmer charge-transfer term, a concentration overpotential, OCV extraction
+from low-rate data. Next: charge-transfer dynamics (double-layer capacitance) or an
+SOC-dependent exchange current, OCV extraction from GITT data, fitting the initial
+polarization.
 
 ## 3. State estimation
 Extended and unscented Kalman filters for online SOC estimation; SOH estimation;

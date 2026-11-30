@@ -43,6 +43,7 @@ Reference files are in `datasets/synthetic/` (see the README there).
 | Temperature dependence | Exact at calibration temperatures; piecewise-Arrhenius interpolation reproduces pure Arrhenius laws; end values held; constant temperature equals the isothermal snapshot; resistance follows instantaneous temperature; Arrhenius-fit recovery; leave-one-temperature-out on synthetic Arrhenius truth is exact; global Arrhenius fit recovers reference values and activation energies with self-heating, R0 tables and temperature-constant symbols; the centroid reference weakens parameter coupling |
 | Second RC branch and hysteresis | Two-branch step response and hysteresis under constant current match closed forms (both interpolations); hysteresis direction, rest invariance and bounds; initial-state validation; constant 2RC tables equal constant 2RC; exact recovery of all seven parameters (R0, R1, C1, R2, C2, M, γ) from noise-free data; structure inference from supplied symbols; scalar hysteresis in SOC-dependent fits; the initial hysteresis state matters in prediction |
 | Butler-Volmer charge transfer | Small-signal (RT/F·I0), Tafel and symmetry limits and temperature scaling of the overpotential; effective resistance falls with current; terminal voltage matches the closed form on irregular grids with varying temperature; temperature required; I0 interpolated in temperature; exact recovery of R0, R1, C1, M, γ, I0 from noise-free multi-amplitude pulses; scalar I0 in SOC-dependent fits; global Arrhenius fit recovers the I0 activation energy; `DigitalTwin` passes the measured temperature |
+| Concentration overpotential | Linear, symmetry, domain (NaN at \|x\| ≥ 1) and temperature-scaling properties; exact diffusion-state step response on irregular grids (both interpolations); state stays inside the current range; terminal voltage matches the closed form; NaN plus warning when the limiting current is sustained; temperature required; temperature interpolation; exact recovery of all eight parameters (R0, R1, C1, M, γ, I0, I<sub>lim</sub>, τ<sub>d</sub>); default I<sub>lim</sub> bound; SOC-dependent fit with scalar I<sub>lim</sub>/τ<sub>d</sub>; global Arrhenius fit recovers their activation energies |
 | SOC-dependent parameters | Table validation and interpolation; constant tables reproduce constant parameters to 1e-14 V; local relaxation and ohmic step at different SOC; second-order convergence of the midpoint scheme; exact recovery of 30 table values from noise-free data; noisy recovery; smoothing reduces roughness; unexcited breakpoints flagged |
 | McMaster adapter and pseudo-OCV | `meas` struct parsing, file-name parsing, sign conversion, repeated-timestamp policy, symmetric-overpotential OCV recovery; real-file checks when data are present |
 | NASA adapter | Struct-array parsing, date vectors, sign conversion, NASA capacity convention, complex EIS fits, missing values, malformed files (synthetic format fixture); real-file regression tests when data are present |
@@ -106,8 +107,8 @@ tuning cycles and reported on seven test cycles:
 - A 2RC model calibrated on a drive cycle predicts well (18.8 mV), but with a
   non-physical branch (R2 on its bound, τ2 ≈ 41 h). It is reported only as a
   diagnostic of OCV/capacity mismatch under dynamic load.
-- A Butler-Volmer charge-transfer term is not selected at 25 °C (tuning median 28.3
-  vs 27.5 mV).
+- Neither a Butler-Volmer charge-transfer term nor an added concentration
+  overpotential is selected at 25 °C (tuning median 28.3 and 31.7 vs 27.5 mV).
 
 The remaining error points to the OCV/capacity description at low SOC and to
 non-linear behaviour at high current that the tested structures do not capture.
@@ -125,6 +126,10 @@ held-out drive cycles ([results](datasets/lg_hg2.md)).
 - With per-temperature calibrations the Butler-Volmer term helps at 0 °C and below
   (−13 to −29 %) and is neutral above. The fitted exchange current follows an
   Arrhenius trend (−41 kJ/mol, R² = 0.91).
+- An added concentration overpotential lowers the per-temperature medians at −10 and
+  0 °C by 11–13 % and the global fit's at −10 to 25 °C by 1.8–6.5 %, but raises the
+  per-temperature medians at 10 and 40 °C. It does not reduce the largest error (US06
+  at −20 °C, 122–133 mV).
 - Leave-one-temperature-out predictions reach 31–92 mV at interior temperatures and
   are much worse at the extremes.
 - R0 follows an Arrhenius law (22 kJ/mol, R² = 0.94); R1, τ1 and the hysteresis

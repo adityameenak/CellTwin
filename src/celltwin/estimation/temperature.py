@@ -79,6 +79,10 @@ class ArrheniusFit:
         return self.values / self.predict(self.temperatures_c) - 1.0
 
 
+LIMITING_CURRENT_PENALTY_V = 1.0
+"""Residual [V] assigned in the global fit where the concentration model is undefined."""
+
+
 def fit_arrhenius(
     temperatures_c: ArrayLike, values: ArrayLike, reference_temperature_c: float = 25.0
 ) -> ArrheniusFit:
@@ -235,8 +239,12 @@ def fit_thevenin_arrhenius(
         Calibration tests, typically one pulse test per temperature.
     parameters
         Model structure: symbols among ``("R0", "R1", "C1", "R2", "C2", "M", "GAMMA",
-        "I0")``; ``R0``, ``R1`` and ``C1`` are required, R2/C2 and M/GAMMA come in pairs.
-        With ``I0`` the Butler-Volmer term uses each sample's measured temperature.
+        "I0", "ILIM", "TAUD")``; ``R0``, ``R1`` and ``C1`` are required, R2/C2, M/GAMMA
+        and ILIM/TAUD come in pairs. The Butler-Volmer (``I0``) and concentration
+        (``ILIM``, ``TAUD``) terms use each sample's measured temperature. Parameter
+        values at which a record's diffusion state reaches +-1 (the limiting current is
+        sustained, so the model voltage is undefined) receive a residual of 1 V at those
+        samples.
     soc_breakpoints
         If given, R0 is tabulated over SOC (shape shared across temperature).
     constant_in_temperature
@@ -274,6 +282,8 @@ def fit_thevenin_arrhenius(
         SOCDependentParameters,
         TheveninParameters,
         charge_transfer_overpotential,
+        concentration_overpotential,
+        integrate_diffusion_state,
         integrate_hysteresis,
         integrate_polarization,
         integrate_soc_change,
@@ -281,19 +291,24 @@ def fit_thevenin_arrhenius(
     from celltwin.models.temperature import TemperatureDependentParameters
 
     symbols = tuple(parameters)
-    allowed = ("R0", "R1", "C1", "R2", "C2", "M", "GAMMA", "I0")
+    allowed = ("R0", "R1", "C1", "R2", "C2", "M", "GAMMA", "I0", "ILIM", "TAUD")
     if not {"R0", "R1", "C1"} <= set(symbols) or any(s not in allowed for s in symbols):
         raise ParameterError(
             f"parameters must include R0, R1, C1 and only symbols from {allowed}."
         )
-    if ("R2" in symbols) != ("C2" in symbols) or ("M" in symbols) != ("GAMMA" in symbols):
-        raise ParameterError("R2/C2 and M/GAMMA must be given in pairs.")
+    if (
+        ("R2" in symbols) != ("C2" in symbols)
+        or ("M" in symbols) != ("GAMMA" in symbols)
+        or ("ILIM" in symbols) != ("TAUD" in symbols)
+    ):
+        raise ParameterError("R2/C2, M/GAMMA and ILIM/TAUD must be given in pairs.")
     if not set(constant_in_temperature) <= set(symbols):
         raise ParameterError("constant_in_temperature must be a subset of parameters.")
     records = list(records)
     if len(records) < 2:
         raise ParameterError("At least two calibration records are required.")
     has_rc2, has_h, has_ct = "R2" in symbols, "M" in symbols, "I0" in symbols
+    has_conc = "ILIM" in symbols
     breakpoints = None if soc_breakpoints is None else np.asarray(soc_breakpoints, dtype=float)
     if reference_temperature_c is None:
         inverse_means = [
@@ -477,13 +492,25 @@ def fit_thevenin_arrhenius(
                 refs["I0"] * factor(energies["I0"], item["x"]),
                 item["temperature"],
             )
+        if has_conc:
+            diffusion = integrate_diffusion_state(
+                item["time"],
+                item["current"],
+                refs["ILIM"] * factor(energies["ILIM"], item["x_mid"]),
+                refs["TAUD"] * factor(energies["TAUD"], item["x_mid"]),
+                0.0,
+                current_interpolation,  # type: ignore[arg-type]
+            )
+            model = model - concentration_overpotential(diffusion, item["temperature"])
         return model
 
     def residuals(x: NDArray[np.float64]) -> NDArray[np.float64]:
         refs, energies = unpack(x)
-        return np.concatenate(
-            [(predict(item, refs, energies) - item["voltage"])[item["valid"]] for item in prepared]
-        )
+        parts = []
+        for item in prepared:
+            r = (predict(item, refs, energies) - item["voltage"])[item["valid"]]
+            parts.append(np.where(np.isfinite(r), r, LIMITING_CURRENT_PENALTY_V))
+        return np.concatenate(parts)
 
     solution = least_squares(
         residuals,
@@ -524,6 +551,8 @@ def fit_thevenin_arrhenius(
             "hysteresis_v": float(scaled["M"]) if has_h else None,
             "hysteresis_rate": float(scaled["GAMMA"]) if has_h else None,
             "exchange_current_a": float(scaled["I0"]) if has_ct else None,
+            "limiting_current_a": float(scaled["ILIM"]) if has_conc else None,
+            "diffusion_time_s": float(scaled["TAUD"]) if has_conc else None,
         }
         if breakpoints is not None:
             return SOCDependentParameters(

@@ -65,6 +65,8 @@ from celltwin.models.electrical import (
     TheveninModel,
     TheveninParameters,
     charge_transfer_overpotential,
+    concentration_overpotential,
+    integrate_diffusion_state,
     integrate_hysteresis,
     integrate_polarization,
     integrate_soc_change,
@@ -81,11 +83,14 @@ FITTABLE_PARAMETERS: tuple[str, ...] = (
     "M",
     "GAMMA",
     "I0",
+    "ILIM",
+    "TAUD",
     "SOC0",
 )
 """Symbols of parameters that can be estimated (R2/C2: second RC branch; M/GAMMA:
 hysteresis magnitude [V] and rate [-]; I0: Butler-Volmer exchange current [A];
-SOC0: initial SOC)."""
+ILIM/TAUD: limiting current [A] and diffusion time constant [s] of the concentration
+overpotential; SOC0: initial SOC)."""
 
 DEFAULT_BOUNDS: Mapping[str, tuple[float, float]] = MappingProxyType(
     {
@@ -97,10 +102,30 @@ DEFAULT_BOUNDS: Mapping[str, tuple[float, float]] = MappingProxyType(
         "M": (1e-5, 0.3),  # V
         "GAMMA": (0.1, 1e4),  # per unit SOC throughput
         "I0": (1e-3, 1e4),  # A
+        "ILIM": (1e-3, 1e5),  # A; the lower bound is raised to the largest |I| in the data
+        "TAUD": (0.1, 1e5),  # s
         "SOC0": (0.0, 1.0),
     }
 )
-"""Default physically motivated bounds; override per cell with ``bounds=``."""
+"""Default physically motivated bounds; override per cell with ``bounds=``. Unless
+``ILIM`` bounds are given, its lower bound is raised to just above the largest current
+magnitude in the calibration data (see :func:`limiting_current_floor`)."""
+
+LIMITING_CURRENT_MARGIN = 1.001
+"""Default ``ILIM`` lower bound as a multiple of the largest calibration current."""
+
+
+def limiting_current_floor(current_a: ArrayLike) -> float:
+    """Default lower bound of the limiting current for a calibration record [A].
+
+    The diffusion state is an exact first-order filter of ``I / ILIM``, so with
+    ``ILIM`` above every current magnitude in the record it stays strictly inside
+    (-1, 1) and the concentration overpotential is defined at every sample. The cell
+    delivered those currents without the voltage collapse that a sustained limiting
+    current implies.
+    """
+    return LIMITING_CURRENT_MARGIN * float(np.max(np.abs(np.asarray(current_a, dtype=float))))
+
 
 DEFAULT_TAU1_GUESS_S = 30.0
 """Default initial guess for tau1 in a single-RC model [s]."""
@@ -112,7 +137,8 @@ DEFAULT_HYSTERESIS_GUESS_V = 0.01
 DEFAULT_HYSTERESIS_RATE_GUESS = 30.0
 
 _FALLBACK_R0_GUESS_OHM = 0.01
-_LOG_PARAMETERS = frozenset({"R0", "R1", "C1", "R2", "C2", "M", "GAMMA", "I0"})
+_LOG_PARAMETERS = frozenset({"R0", "R1", "C1", "R2", "C2", "M", "GAMMA", "I0", "ILIM", "TAUD"})
+DEFAULT_DIFFUSION_TIME_GUESS_S = 10.0
 
 CORRELATION_WARNING_THRESHOLD = 0.95
 MAX_CORRELATION_MESSAGES = 10
@@ -251,6 +277,7 @@ class FitResult:
             f"{self.parameters.n_rc}RC"
             + (" + hysteresis" if self.parameters.has_hysteresis else "")
             + (" + Butler-Volmer" if self.parameters.has_charge_transfer else "")
+            + (" + concentration" if getattr(self.parameters, "has_concentration", False) else "")
         )
         lines = [
             f"Thevenin ({structure}) fit {kind}, '{self.current_interpolation}' current "
@@ -411,8 +438,9 @@ def fit_thevenin(
 
     The model structure follows from the symbols that are estimated or supplied: a
     second RC branch is used if ``R2``/``C2`` appear, hysteresis if ``M``/``GAMMA``
-    appear, and a Butler-Volmer charge-transfer term if ``I0`` appears. Every symbol
-    of an active element must be either estimated or given in ``initial_guess``.
+    appear, a Butler-Volmer charge-transfer term if ``I0`` appears, and a concentration
+    overpotential if ``ILIM``/``TAUD`` appear. Every symbol of an active element must be
+    either estimated or given in ``initial_guess``.
 
     Parameters
     ----------
@@ -439,7 +467,9 @@ def fit_thevenin(
         Starting values (and values of fixed parameters), keyed by symbol. Defaults:
         R0 from the voltage jumps at current steps; ``R1 = R0`` and ``C1 = 30 s / R1``
         (single RC) or ``R1 = R2 = R0``, ``C1 = 10 s / R1``, ``C2 = 600 s / R2`` (two
-        RC branches); ``M = 0.01 V``, ``GAMMA = 30``.
+        RC branches); ``M = 0.01 V``, ``GAMMA = 30``; ``I0`` such that ``RT/(F I0)``
+        is half of R0; ``ILIM`` three times the largest current magnitude and
+        ``TAUD = 10 s``.
     bounds
         ``{symbol: (lower, upper)}`` overriding :data:`DEFAULT_BOUNDS`.
     current_interpolation
@@ -454,8 +484,8 @@ def fit_thevenin(
         Hysteresis state at the first sample in [-1, 1] (used only with hysteresis):
         +1 after a full charge, -1 after a long discharge, 0 if unknown.
     temperature_c
-        Cell temperature [degC] per sample or as a scalar; required when ``I0`` is part
-        of the model (it sets the Butler-Volmer voltage scale ``2RT/F``).
+        Cell temperature [degC] per sample or as a scalar; required when ``I0`` or
+        ``ILIM`` is part of the model (it sets their voltage scale ``RT/F``).
 
     Returns
     -------
@@ -495,6 +525,10 @@ def fit_thevenin(
     user_guessed = set(guess)
 
     all_bounds = dict(DEFAULT_BOUNDS)
+    all_bounds["ILIM"] = (
+        max(DEFAULT_BOUNDS["ILIM"][0], limiting_current_floor(current)),
+        DEFAULT_BOUNDS["ILIM"][1],
+    )
     for key, pair in (bounds or {}).items():
         if key not in FITTABLE_PARAMETERS:
             raise ParameterError(f"Unknown parameter {key!r} in bounds.")
@@ -512,6 +546,7 @@ def fit_thevenin(
     has_rc2 = bool(present & {"R2", "C2"})
     has_hysteresis = bool(present & {"M", "GAMMA"})
     has_charge_transfer = "I0" in present
+    has_concentration = bool(present & {"ILIM", "TAUD"})
     required = ["R0", "R1", "C1"]
     if has_rc2:
         required += ["R2", "C2"]
@@ -519,9 +554,13 @@ def fit_thevenin(
         required += ["M", "GAMMA"]
     if has_charge_transfer:
         required += ["I0"]
+    if has_concentration:
+        required += ["ILIM", "TAUD"]
+    if has_charge_transfer or has_concentration:
         if temperature_c is None:
             raise ParameterError(
-                "temperature_c is required when the model includes the Butler-Volmer term (I0)."
+                "temperature_c is required when the model includes the Butler-Volmer term "
+                "(I0) or the concentration overpotential (ILIM, TAUD)."
             )
         cell_temperature = np.array(
             np.broadcast_to(np.asarray(temperature_c, dtype=float), time.shape)
@@ -595,6 +634,9 @@ def fit_thevenin(
         # start with a small-signal charge-transfer resistance RT/(F I0) of half R0
         thermal = 8.314462618 * (float(np.mean(cell_temperature)) + 273.15) / 96485.33212
         guess.setdefault("I0", thermal / (0.5 * guess["R0"]))
+    if has_concentration:
+        guess.setdefault("ILIM", 3.0 * float(np.max(np.abs(current))))
+        guess.setdefault("TAUD", DEFAULT_DIFFUSION_TIME_GUESS_S)
     for name in names:
         low, high = all_bounds[name]
         if name in user_guessed and not low <= guess[name] <= high:
@@ -646,6 +688,11 @@ def fit_thevenin(
             voltage_model = voltage_model - charge_transfer_overpotential(
                 current, values["I0"], cell_temperature
             )
+        if has_concentration:
+            state = integrate_diffusion_state(
+                time, current, values["ILIM"], values["TAUD"], 0.0, current_interpolation
+            )
+            voltage_model = voltage_model - concentration_overpotential(state, cell_temperature)  # type: ignore[arg-type]
         return voltage_model
 
     measured = voltage[valid]
@@ -680,6 +727,8 @@ def fit_thevenin(
         hysteresis_v=final["M"] if has_hysteresis else None,
         hysteresis_rate=final["GAMMA"] if has_hysteresis else None,
         exchange_current_a=final["I0"] if has_charge_transfer else None,
+        limiting_current_a=final["ILIM"] if has_concentration else None,
+        diffusion_time_s=final["TAUD"] if has_concentration else None,
     )
     soc0 = final["SOC0"] if "SOC0" in names else float(initial_soc)  # type: ignore[arg-type]
 
