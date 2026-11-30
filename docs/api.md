@@ -28,6 +28,8 @@
 
 ::: celltwin.estimation.metrics
 
+::: celltwin.estimation.state_estimation
+
 ## Visualization
 
 ::: celltwin.visualization.plots

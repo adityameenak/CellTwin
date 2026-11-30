@@ -210,7 +210,10 @@ class OCVCurve:
             raise ValueError("SOC outside the OCV domain.")
         clipped = np.clip(values, self.soc_min, self.soc_max)
         if self._pchip is not None:
-            return np.asarray(self._pchip.derivative()(clipped), dtype=float)
+            slope = getattr(self, "_pchip_slope", None)
+            if slope is None:  # built once; slope evaluation is on the EKF's hot path
+                slope = self._pchip_slope = self._pchip.derivative()
+            return np.asarray(slope(clipped), dtype=float)
         slopes = np.diff(self._voltage) / np.diff(self._soc)
         index = np.clip(np.searchsorted(self._soc, clipped, side="right") - 1, 0, slopes.size - 1)
         return slopes[index]

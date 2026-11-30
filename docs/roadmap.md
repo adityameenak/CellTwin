@@ -16,11 +16,14 @@ SOC-dependent exchange current, OCV extraction from GITT data, fitting the initi
 polarization.
 
 ## 3. State estimation
-Extended and unscented Kalman filters for online SOC estimation; SOH estimation;
-recursive least-squares parameter tracking.
+Done: an extended Kalman filter for SOC and the other model states, with a noise model
+for autocorrelated model error identified from residuals and an optional current-sensor
+offset state. Next: online capacity and
+resistance (SOH) estimation, e.g. a dual or joint EKF or recursive least squares; an
+unscented filter.
 
 ## 4. Digital-twin functionality
-Sequential ingestion of new measurements, online state updates, model recalibration,
+Sequential ingestion of new measurements (done for states: `ExtendedKalmanFilter.step`), model recalibration,
 historical parameter tracking, persistent cell state and model serialization, and
 prediction uncertainty. Only once these exist will CellTwin describe its models as
 digital twins.
