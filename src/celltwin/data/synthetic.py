@@ -302,7 +302,12 @@ def generate_synthetic_dataset(
     time, current = sample_segments(segments, jitter_fraction=jitter_fraction, rng=rng, **sampling)
     model = TheveninModel(parameters, ocv_curve, current_interpolation="zoh")
     simulation = model.simulate(
-        time, current, initial_soc, on_limit="raise", initial_hysteresis=initial_hysteresis
+        time,
+        current,
+        initial_soc,
+        on_limit="raise",
+        initial_hysteresis=initial_hysteresis,
+        temperature_c=REFERENCE_TEMPERATURE_C,
     )
     voltage = simulation.terminal_voltage_v + rng.normal(0.0, voltage_noise_std_v, time.size)
     measured_current = current + (
@@ -390,7 +395,7 @@ def _run_step(
     """Run one constant-current step; return samples and the full state at its end."""
     time = np.arange(0.0, max_duration_s + 0.5 * step_s, step_s)
     currents = np.full(time.size, current)
-    kwargs = {"initial_hysteresis": hysteresis}
+    kwargs = {"initial_hysteresis": hysteresis, "temperature_c": REFERENCE_TEMPERATURE_C}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         result = model.simulate(

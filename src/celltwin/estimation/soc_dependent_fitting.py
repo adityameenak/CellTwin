@@ -69,12 +69,13 @@ from celltwin.exceptions import (
 )
 from celltwin.models.electrical import (
     CIRCUIT_SYMBOLS,
-    HYSTERESIS_SYMBOLS,
+    SCALAR_PARAMETER_SYMBOLS,
     CircuitParameters,
     CurrentInterpolation,
     SOCDependentParameters,
     TheveninModel,
     TheveninParameters,
+    charge_transfer_overpotential,
     integrate_hysteresis,
     integrate_polarization,
     integrate_soc_change,
@@ -85,8 +86,8 @@ from celltwin.utils.arrays import validate_time_current
 SOC_DEPENDENT_SYMBOLS: tuple[str, ...] = CIRCUIT_SYMBOLS
 """Circuit elements that can be tabulated over SOC (R0, R1, C1, R2, C2)."""
 
-SCALAR_SYMBOLS: tuple[str, ...] = HYSTERESIS_SYMBOLS
-"""Hysteresis parameters, always estimated as scalars (M, GAMMA)."""
+SCALAR_SYMBOLS: tuple[str, ...] = SCALAR_PARAMETER_SYMBOLS
+"""Parameters always estimated as scalars (M, GAMMA, I0)."""
 
 
 def breakpoint_name(symbol: str, soc: float) -> str:
@@ -132,8 +133,9 @@ def fit_thevenin_soc_dependent(
     tolerance: float = 1e-8,
     rest_threshold_a: float = 1e-3,
     initial_hysteresis: float = 0.0,
+    temperature_c: ArrayLike | float | None = None,
 ) -> FitResult:
-    """Estimate circuit elements as functions of SOC (and hysteresis as scalars).
+    """Estimate circuit elements as functions of SOC (hysteresis and I0 as scalars).
 
     Parameters
     ----------
@@ -171,6 +173,8 @@ def fit_thevenin_soc_dependent(
         Passed to the initializing constant-parameter fit.
     initial_hysteresis
         Hysteresis state at the first sample in [-1, 1] (used only with hysteresis).
+    temperature_c
+        Cell temperature [degC]; required when the model includes ``I0``.
 
     Returns
     -------
@@ -243,6 +247,8 @@ def fit_thevenin_soc_dependent(
             structure += ["R2", "C2"]
         if set(symbols) & {"M", "GAMMA"}:
             structure += ["M", "GAMMA"]
+        if "I0" in symbols:
+            structure += ["I0"]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", CellTwinWarning)
             base = fit_thevenin(
@@ -256,6 +262,7 @@ def fit_thevenin_soc_dependent(
                 current_interpolation=current_interpolation,
                 rest_threshold_a=rest_threshold_a,
                 initial_hysteresis=initial_hysteresis,
+                temperature_c=temperature_c,
             ).parameters
         start = SOCDependentParameters.from_constant(base, breakpoints)
         notes.append("initial values from a constant-parameter fit on the same data")
@@ -279,6 +286,16 @@ def fit_thevenin_soc_dependent(
         )
     has_rc2 = start.n_rc == 2
     has_hysteresis = start.has_hysteresis
+    has_charge_transfer = start.has_charge_transfer
+    cell_temperature = None
+    if has_charge_transfer:
+        if temperature_c is None:
+            raise ParameterError(
+                "temperature_c is required when the model includes the Butler-Volmer term (I0)."
+            )
+        cell_temperature = np.array(
+            np.broadcast_to(np.asarray(temperature_c, dtype=float), time.shape)
+        )
 
     tables = {s: np.asarray(start.get(s)) for s in SOC_DEPENDENT_SYMBOLS if s in start.symbols}
     scalars = {s: float(start.get(s)) for s in SCALAR_SYMBOLS if s in start.symbols}  # type: ignore[arg-type]
@@ -379,6 +396,10 @@ def fit_thevenin_soc_dependent(
                 )
             )
             model_voltage = model_voltage + sc["M"] * state
+        if has_charge_transfer:
+            model_voltage = model_voltage - charge_transfer_overpotential(
+                current, sc["I0"], cell_temperature
+            )
         return model_voltage
 
     def residuals(x: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -421,6 +442,7 @@ def fit_thevenin_soc_dependent(
         c2_farad=final_tables.get("C2"),
         hysteresis_v=final_scalars.get("M"),
         hysteresis_rate=final_scalars.get("GAMMA"),
+        exchange_current_a=final_scalars.get("I0"),
     )
 
     def by_name(t: Mapping[str, NDArray[np.float64]], sc: Mapping[str, float]) -> dict[str, float]:
@@ -461,7 +483,12 @@ def fit_thevenin_soc_dependent(
     simulation = TheveninModel(
         fitted, ocv_curve, current_interpolation=current_interpolation
     ).simulate(
-        time, current, initial_soc, on_limit="ignore", initial_hysteresis=initial_hysteresis
+        time,
+        current,
+        initial_soc,
+        on_limit="ignore",
+        initial_hysteresis=initial_hysteresis,
+        temperature_c=cell_temperature,
     )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DataQualityWarning)

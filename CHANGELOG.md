@@ -8,6 +8,21 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- Current-dependent resistance: optional symmetric Butler-Volmer charge-transfer
+  overpotential η = (RT/αF)·asinh(I/2I0), α = 0.5, using the measured cell
+  temperature. One new parameter, the cell-level exchange current I0 [A]
+  (`exchange_current_a`, symbol `I0`).
+  - Supported in `TheveninParameters`, `SOCDependentParameters` (scalar I0) and
+    `TemperatureDependentParameters` (I0 interpolated in temperature).
+  - `TheveninModel.simulate` requires `temperature_c` when the term is present and
+    reports `charge_transfer_overpotential_v`. `charge_transfer_overpotential` is
+    exported from `celltwin.models`.
+  - `fit_thevenin`, `fit_thevenin_soc_dependent` and `fit_thevenin_arrhenius` estimate
+    `I0`. The first two take a new `temperature_c` argument; the global fit uses each
+    record's measured temperature. `DigitalTwin` passes the dataset temperature
+    automatically.
+  - LG HG2 examples compare models with and without the term (25 °C structure
+    selection and all six temperatures).
 - `TemperatureDependentParameters`: one parameter set per calibration temperature
   (constant or SOC tables), with piecewise-Arrhenius interpolation (ln p linear in 1/T)
   and end values held.

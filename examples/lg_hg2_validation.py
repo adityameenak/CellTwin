@@ -11,7 +11,8 @@ Workflow
    US06, Mixed1-8), each starting from full charge. The HWFET file at 25 degC holds no
    drive cycle (zero current only) and is skipped.
 4. **Model structure**: candidate models (SOC-dependent tables, one-state hysteresis, a
-   second RC branch) are fitted on the same HPPC test. One candidate is *selected* on
+   second RC branch, a Butler-Volmer charge-transfer term) are fitted on the same HPPC
+   test. One candidate is *selected* on
    four tuning cycles (Mixed1-4) and *reported* on the remaining seven test cycles, so
    the data used to choose the model never measure its accuracy. Every test starts
    after a full CC-CV charge, so the initial hysteresis state is +1.
@@ -75,6 +76,8 @@ CANDIDATES = (
     ("1RC + hysteresis, R0 table", (*RC1, *HYSTERESIS), ("R0",), 0.0),
     ("2RC", RC2, None, 0.0),
     ("2RC + hysteresis", (*RC2, *HYSTERESIS), None, 0.0),
+    ("1RC + hysteresis + I0", (*RC1, *HYSTERESIS, "I0"), None, 0.0),
+    ("1RC + hysteresis + I0, R0 table", (*RC1, *HYSTERESIS, "I0"), ("R0",), 0.0),
 )
 INITIAL_HYSTERESIS = 1.0  # every test starts after a full CC-CV charge
 
@@ -123,6 +126,8 @@ def describe(parameters: object) -> str:
             f"; M {1e3 * parameters.hysteresis_v:.1f} mV, "  # type: ignore[attr-defined]
             f"gamma {parameters.hysteresis_rate:.1f}"  # type: ignore[attr-defined]
         )
+    if parameters.has_charge_transfer:  # type: ignore[attr-defined]
+        text += f"; I0 {parameters.exchange_current_a:.2f} A"  # type: ignore[attr-defined]
     return text
 
 

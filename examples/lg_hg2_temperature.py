@@ -20,6 +20,9 @@ Workflow
    - F: as E but without the test temperature's HPPC test (leave one temperature out,
      with Arrhenius extrapolation at the extremes).
 
+   B, C, E and F are repeated with a Butler-Volmer charge-transfer term (exchange
+   current I0, using the measured cell temperature): B+BV, C+BV, E+BV, F+BV.
+
    Every model uses the test temperature's C/20 OCV and capacity (characterization
    data), the initial SOC 1 and the initial hysteresis state +1, because every test
    starts after a full CC-CV charge. No model is selected using these results; they
@@ -78,7 +81,13 @@ MODEL_LABELS = {
     "D": "D: C without own temperature",
     "E": "E: global Arrhenius fit",
     "F": "F: E without own temperature",
+    "B+BV": "B with Butler-Volmer",
+    "C+BV": "C with Butler-Volmer",
+    "E+BV": "E with Butler-Volmer",
+    "F+BV": "F with Butler-Volmer",
 }
+STRUCTURE = ["R0", "R1", "C1", "M", "GAMMA"]
+STRUCTURE_BV = [*STRUCTURE, "I0"]
 
 
 def banner(text: str) -> None:
@@ -131,14 +140,20 @@ def main() -> None:
         calibration_temperature = float(np.mean(hppc.temperature_c))
         cell = DigitalTwin(nominal_capacity_ah=ocv.discharge_capacity_ah)
         cell.set_ocv_curve(ocv.curve)
-        cell.fit(
+        cell.fit(hppc, parameters=STRUCTURE, initial_soc=1.0, initial_hysteresis=1.0)
+        constant = cell.parameters
+        fit = cell.fit(
             hppc,
-            parameters=["R0", "R1", "C1", "M", "GAMMA"],
+            model="thevenin_soc",
+            soc_breakpoints=SOC_BREAKPOINTS,
+            parameters=["R0"],
             initial_soc=1.0,
             initial_hysteresis=1.0,
         )
-        constant = cell.parameters
-        fit = cell.fit(
+        cell_bv = DigitalTwin(nominal_capacity_ah=ocv.discharge_capacity_ah)
+        cell_bv.set_ocv_curve(ocv.curve)
+        cell_bv.fit(hppc, parameters=STRUCTURE_BV, initial_soc=1.0, initial_hysteresis=1.0)
+        fit_bv = cell_bv.fit(
             hppc,
             model="thevenin_soc",
             soc_breakpoints=SOC_BREAKPOINTS,
@@ -168,19 +183,26 @@ def main() -> None:
             "hppc": hppc,
             "temperature": calibration_temperature,
             "parameters": cell.parameters,
+            "parameters_bv": cell_bv.parameters,
+            "calibration_rmse_bv_mv": 1e3 * fit_bv.metrics.rmse_v,
             "constant": constant,
             "calibration_rmse_mv": 1e3 * fit.metrics.rmse_v,
             "cycles": cycles,
         }
         print(
             f"  {folder:8s} cell {calibration_temperature:6.2f} degC | C/20 capacity "
-            f"{ocv.discharge_capacity_ah:.3f} Ah | HPPC fit {1e3 * fit.metrics.rmse_v:5.1f} mV | "
+            f"{ocv.discharge_capacity_ah:.3f} Ah | HPPC fit {1e3 * fit.metrics.rmse_v:5.1f} mV "
+            f"(with BV {1e3 * fit_bv.metrics.rmse_v:5.1f} mV, I0 "
+            f"{cell_bv.parameters.exchange_current_a:.3f} A) | "
             f"{len(cycles)} test cycles" + (f" | skipped: {', '.join(skipped)}" if skipped else "")
         )
 
     temperatures = np.array([per[f]["temperature"] for f in FOLDERS])
     per_temperature = TemperatureDependentParameters(
         temperatures, [per[f]["parameters"] for f in FOLDERS]
+    )
+    per_temperature_bv = TemperatureDependentParameters(
+        temperatures, [per[f]["parameters_bv"] for f in FOLDERS]
     )
     capacities = {per[f]["temperature"]: per[f]["ocv"].discharge_capacity_ah for f in FOLDERS}
 
@@ -196,6 +218,7 @@ def main() -> None:
         "tau1 [s]": [per[f]["constant"].tau1_s for f in FOLDERS],
         "M [mV]": [1e3 * per[f]["constant"].hysteresis_v for f in FOLDERS],
         "gamma [-]": [per[f]["constant"].hysteresis_rate for f in FOLDERS],
+        "I0 (BV model) [A]": [per[f]["parameters_bv"].exchange_current_a for f in FOLDERS],
     }
     for label, values in quantities.items():
         arrhenius = fit_arrhenius(temperatures, values)
@@ -242,7 +265,28 @@ def main() -> None:
         + ", ".join(f"{k} {1e3 * m.rmse_v:.1f}" for k, m in global_fit.record_metrics.items())
     )
 
+    started = time.time()
+    global_fit_bv = fit_thevenin_arrhenius(
+        list(records.values()),
+        parameters=STRUCTURE_BV,
+        soc_breakpoints=SOC_BREAKPOINTS,
+        initial_guess=per_temperature_bv,
+        temperature_grid_c=GRID_C,
+        capacity_points=capacities,
+    )
+    print(
+        f"  with Butler-Volmer: {time.time() - started:.0f} s, activation energies [kJ/mol]: "
+        + ", ".join(
+            f"{k} {v:.1f}" for k, v in global_fit_bv.activation_energies_kj_per_mol.items()
+        )
+    )
+    print(
+        "  calibration RMSE per record with BV [mV]: "
+        + ", ".join(f"{k} {1e3 * m.rmse_v:.1f}" for k, m in global_fit_bv.record_metrics.items())
+    )
+
     loto: dict[str, TemperatureDependentParameters] = {}
+    loto_bv: dict[str, TemperatureDependentParameters] = {}
     if not args.skip_loto:
         for folder in FOLDERS:
             started = time.time()
@@ -255,6 +299,16 @@ def main() -> None:
                 capacity_points=capacities,
             ).parameters
             print(f"  leave-one-out fit without {folder}: {time.time() - started:.0f} s")
+            started = time.time()
+            loto_bv[folder] = fit_thevenin_arrhenius(
+                others,
+                parameters=STRUCTURE_BV,
+                soc_breakpoints=SOC_BREAKPOINTS,
+                initial_guess=per_temperature_bv.without(per[folder]["temperature"]),
+                temperature_grid_c=GRID_C,
+                capacity_points=capacities,
+            ).parameters
+            print(f"  leave-one-out fit with BV without {folder}: {time.time() - started:.0f} s")
 
     # 4. comparison on test cycles -------------------------------------------------------------
     banner("4. Prediction of drive cycles not used for calibration")
@@ -290,9 +344,13 @@ def main() -> None:
             "C": per_temperature,
             "D": per_temperature.without(per[folder]["temperature"]),
             "E": global_fit.parameters,
+            "B+BV": per[folder]["parameters_bv"],
+            "C+BV": per_temperature_bv,
+            "E+BV": global_fit_bv.parameters,
         }
         if folder in loto:
             models["F"] = loto[folder]
+            models["F+BV"] = loto_bv[folder]
         for key, parameters in models.items():
             table = errors(parameters, folder)
             table.insert(0, "model", key)
@@ -367,27 +425,56 @@ def main() -> None:
         fig.suptitle("LG HG2: calibrated parameters versus temperature")
         saved.append((fig, "lg_hg2_temperature_arrhenius.png"))
 
-        fig, ax = plt.subplots(figsize=(7.5, 4.2))
+        fig, (ax, ax_bv) = plt.subplots(1, 2, figsize=(11.5, 4.3), sharey=True)
         markers = {"A": "o", "B": "s", "C": "^", "D": "v", "E": "D", "F": "P"}
+        color_of = {key: SERIES_COLORS[k] for k, key in enumerate(markers)}
         styles = {"D": "--", "F": "--"}
-        for k, key in enumerate(medians.columns):
+        for key in markers:
+            if key not in medians.columns:
+                continue
             ax.plot(
                 temperatures,
                 medians[key],
                 marker=markers[key],
                 markersize=6,
                 linestyle=styles.get(key, "-"),
-                color=SERIES_COLORS[k],
+                color=color_of[key],
                 label=MODEL_LABELS[key],
             )
-        ax.set_yscale("log")
-        ax.yaxis.set_major_locator(LogLocator(subs=(1.0, 2.0, 5.0)))
-        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
-        ax.yaxis.set_minor_formatter(FuncFormatter(lambda v, _: ""))
-        ax.set_xlabel("Cell temperature during calibration [°C]")
+        for key in ("B", "C", "E", "F"):
+            if f"{key}+BV" not in medians.columns:
+                continue
+            ax_bv.plot(
+                temperatures,
+                medians[key],
+                marker=markers[key],
+                markersize=5,
+                linestyle=":",
+                color=color_of[key],
+                alpha=0.8,
+                label=f"{key} without BV",
+            )
+            ax_bv.plot(
+                temperatures,
+                medians[f"{key}+BV"],
+                marker=markers[key],
+                markersize=6,
+                linestyle="-",
+                color=color_of[key],
+                label=f"{key} with BV",
+            )
+        for axis in (ax, ax_bv):
+            axis.set_yscale("log")
+            axis.yaxis.set_major_locator(LogLocator(subs=(1.0, 2.0, 5.0)))
+            axis.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+            axis.yaxis.set_minor_formatter(FuncFormatter(lambda v, _: ""))
+            axis.set_xlabel("Cell temperature during calibration [°C]")
         ax.set_ylabel("Median voltage RMSE, test cycles [mV]")
-        ax.set_title("LG HG2: prediction error versus temperature")
-        ax.legend(loc="upper right", fontsize=8)
+        ax.set_title("Temperature handling (no BV term)")
+        ax_bv.set_title("Effect of the Butler-Volmer term")
+        ax.legend(loc="upper right", fontsize=7.5)
+        ax_bv.legend(loc="upper right", fontsize=7.5, ncol=2)
+        fig.suptitle("LG HG2: prediction error versus temperature")
         saved.append((fig, "lg_hg2_temperature_rmse.png"))
 
         twin = DigitalTwin(nominal_capacity_ah=per["n20degC"]["ocv"].discharge_capacity_ah)

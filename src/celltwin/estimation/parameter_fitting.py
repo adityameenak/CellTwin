@@ -64,6 +64,7 @@ from celltwin.models.electrical import (
     SimulationResult,
     TheveninModel,
     TheveninParameters,
+    charge_transfer_overpotential,
     integrate_hysteresis,
     integrate_polarization,
     integrate_soc_change,
@@ -71,9 +72,20 @@ from celltwin.models.electrical import (
 from celltwin.models.ocv import OCVCurve
 from celltwin.utils.arrays import validate_time_current
 
-FITTABLE_PARAMETERS: tuple[str, ...] = ("R0", "R1", "C1", "R2", "C2", "M", "GAMMA", "SOC0")
+FITTABLE_PARAMETERS: tuple[str, ...] = (
+    "R0",
+    "R1",
+    "C1",
+    "R2",
+    "C2",
+    "M",
+    "GAMMA",
+    "I0",
+    "SOC0",
+)
 """Symbols of parameters that can be estimated (R2/C2: second RC branch; M/GAMMA:
-hysteresis magnitude [V] and rate [-]; SOC0: initial SOC)."""
+hysteresis magnitude [V] and rate [-]; I0: Butler-Volmer exchange current [A];
+SOC0: initial SOC)."""
 
 DEFAULT_BOUNDS: Mapping[str, tuple[float, float]] = MappingProxyType(
     {
@@ -84,6 +96,7 @@ DEFAULT_BOUNDS: Mapping[str, tuple[float, float]] = MappingProxyType(
         "C2": (1.0, 1e8),  # F
         "M": (1e-5, 0.3),  # V
         "GAMMA": (0.1, 1e4),  # per unit SOC throughput
+        "I0": (1e-3, 1e4),  # A
         "SOC0": (0.0, 1.0),
     }
 )
@@ -99,7 +112,7 @@ DEFAULT_HYSTERESIS_GUESS_V = 0.01
 DEFAULT_HYSTERESIS_RATE_GUESS = 30.0
 
 _FALLBACK_R0_GUESS_OHM = 0.01
-_LOG_PARAMETERS = frozenset({"R0", "R1", "C1", "R2", "C2", "M", "GAMMA"})
+_LOG_PARAMETERS = frozenset({"R0", "R1", "C1", "R2", "C2", "M", "GAMMA", "I0"})
 
 CORRELATION_WARNING_THRESHOLD = 0.95
 MAX_CORRELATION_MESSAGES = 10
@@ -234,8 +247,10 @@ class FitResult:
             if tabulated
             else "with constant parameters"
         )
-        structure = f"{self.parameters.n_rc}RC" + (
-            " + hysteresis" if self.parameters.has_hysteresis else ""
+        structure = (
+            f"{self.parameters.n_rc}RC"
+            + (" + hysteresis" if self.parameters.has_hysteresis else "")
+            + (" + Butler-Volmer" if self.parameters.has_charge_transfer else "")
         )
         lines = [
             f"Thevenin ({structure}) fit {kind}, '{self.current_interpolation}' current "
@@ -390,13 +405,14 @@ def fit_thevenin(
     tolerance: float = 1e-10,
     rest_threshold_a: float = 1e-3,
     initial_hysteresis: float = 0.0,
+    temperature_c: ArrayLike | float | None = None,
 ) -> FitResult:
     """Estimate Thevenin-model parameters by nonlinear least squares.
 
     The model structure follows from the symbols that are estimated or supplied: a
     second RC branch is used if ``R2``/``C2`` appear, hysteresis if ``M``/``GAMMA``
-    appear. Every symbol of an active element must be either estimated or given in
-    ``initial_guess``.
+    appear, and a Butler-Volmer charge-transfer term if ``I0`` appears. Every symbol
+    of an active element must be either estimated or given in ``initial_guess``.
 
     Parameters
     ----------
@@ -437,6 +453,9 @@ def fit_thevenin(
     initial_hysteresis
         Hysteresis state at the first sample in [-1, 1] (used only with hysteresis):
         +1 after a full charge, -1 after a long discharge, 0 if unknown.
+    temperature_c
+        Cell temperature [degC] per sample or as a scalar; required when ``I0`` is part
+        of the model (it sets the Butler-Volmer voltage scale ``2RT/F``).
 
     Returns
     -------
@@ -492,11 +511,25 @@ def fit_thevenin(
     present = set(names) | set(guess)
     has_rc2 = bool(present & {"R2", "C2"})
     has_hysteresis = bool(present & {"M", "GAMMA"})
+    has_charge_transfer = "I0" in present
     required = ["R0", "R1", "C1"]
     if has_rc2:
         required += ["R2", "C2"]
     if has_hysteresis:
         required += ["M", "GAMMA"]
+    if has_charge_transfer:
+        required += ["I0"]
+        if temperature_c is None:
+            raise ParameterError(
+                "temperature_c is required when the model includes the Butler-Volmer term (I0)."
+            )
+        cell_temperature = np.array(
+            np.broadcast_to(np.asarray(temperature_c, dtype=float), time.shape)
+        )
+        if not np.all(np.isfinite(cell_temperature)):
+            raise ParameterError("temperature_c contains non-finite values.")
+    else:
+        cell_temperature = None
     for symbol in required:
         if symbol not in names and symbol not in guess:
             raise ParameterError(
@@ -558,6 +591,10 @@ def fit_thevenin(
     if has_hysteresis:
         guess.setdefault("M", DEFAULT_HYSTERESIS_GUESS_V)
         guess.setdefault("GAMMA", DEFAULT_HYSTERESIS_RATE_GUESS)
+    if has_charge_transfer:
+        # start with a small-signal charge-transfer resistance RT/(F I0) of half R0
+        thermal = 8.314462618 * (float(np.mean(cell_temperature)) + 273.15) / 96485.33212
+        guess.setdefault("I0", thermal / (0.5 * guess["R0"]))
     for name in names:
         low, high = all_bounds[name]
         if name in user_guessed and not low <= guess[name] <= high:
@@ -605,6 +642,10 @@ def fit_thevenin(
                 current_interpolation,
             )
             voltage_model = voltage_model + values["M"] * state
+        if has_charge_transfer:
+            voltage_model = voltage_model - charge_transfer_overpotential(
+                current, values["I0"], cell_temperature
+            )
         return voltage_model
 
     measured = voltage[valid]
@@ -638,6 +679,7 @@ def fit_thevenin(
         c2_farad=final["C2"] if has_rc2 else None,
         hysteresis_v=final["M"] if has_hysteresis else None,
         hysteresis_rate=final["GAMMA"] if has_hysteresis else None,
+        exchange_current_a=final["I0"] if has_charge_transfer else None,
     )
     soc0 = final["SOC0"] if "SOC0" in names else float(initial_soc)  # type: ignore[arg-type]
 
@@ -662,7 +704,14 @@ def fit_thevenin(
 
     simulation = TheveninModel(
         fitted_parameters, ocv_curve, current_interpolation=current_interpolation
-    ).simulate(time, current, soc0, on_limit="ignore", initial_hysteresis=initial_hysteresis)
+    ).simulate(
+        time,
+        current,
+        soc0,
+        on_limit="ignore",
+        initial_hysteresis=initial_hysteresis,
+        temperature_c=cell_temperature,
+    )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DataQualityWarning)  # already reported above
         metrics = compute_error_metrics(voltage, simulation.terminal_voltage_v)

@@ -78,6 +78,27 @@ average of the charge and discharge equilibrium curves. Over an interval with ch
 throughput :math:`\Delta q = |I|\Delta t/(3600 Q)`, the exact update is
 :math:`h_{k+1} = e^{-\gamma\Delta q} h_k - (1 - e^{-\gamma\Delta q})\operatorname{sign}(I_k)`.
 
+Current-dependent (Butler-Volmer) charge-transfer overpotential
+--------------------------------------------------------------
+Optionally a charge-transfer overpotential with symmetric Butler-Volmer kinetics
+(transfer coefficient :math:`\alpha = 0.5`) is added in series with :math:`R_0`:
+
+.. math::
+
+    \eta_{ct}(I, T) = \frac{R T}{\alpha F}\,
+        \operatorname{asinh}\!\left(\frac{I}{2 I_0}\right),
+    \qquad V = \mathrm{OCV} + M h - I R_0 - \eta_{ct} - V_{p1} - V_{p2}
+
+with exchange current :math:`I_0` [A], cell temperature :math:`T` [K], gas constant
+:math:`R` and Faraday constant :math:`F`. The double-layer time constant of the
+charge-transfer reaction (typically milliseconds) is far below practical sampling
+intervals, so :math:`\eta_{ct}` is treated as instantaneous and is evaluated at each
+sample's current and measured temperature. At small currents it acts as a resistance
+:math:`R T / (F I_0)`. At large currents it grows only logarithmically, so the
+effective resistance decreases with current, as observed for kinetically limited
+cells, especially at low temperature. A model with :math:`I_0` therefore requires
+``temperature_c`` in :meth:`TheveninModel.simulate`.
+
 Physical assumptions
 --------------------
 * Isothermal: parameters do not depend on temperature.
@@ -88,6 +109,8 @@ Physical assumptions
   double-layer and diffusion effects.
 * Hysteresis, if enabled, has a constant magnitude M and rate gamma, is symmetric
   about the OCV curve, and has no instantaneous component.
+* The charge-transfer term, if enabled, is symmetric (alpha = 0.5) and instantaneous;
+  all other circuit elements are linear (current-independent).
 * Capacity is fixed, and Coulombic efficiency is 1 in the SOC equation.
 """
 
@@ -117,6 +140,7 @@ PARAMETER_ATTRIBUTES: dict[str, str] = {
     "C2": "c2_farad",
     "M": "hysteresis_v",
     "GAMMA": "hysteresis_rate",
+    "I0": "exchange_current_a",
 }
 """Map from conventional symbols to parameter attribute names."""
 
@@ -128,8 +152,9 @@ PARAMETER_UNITS: dict[str, str] = {
     "C2": "F",
     "M": "V",
     "GAMMA": "-",
+    "I0": "A",
     "SOC0": "-",
-    **{f"EA_{symbol}": "kJ/mol" for symbol in ("R0", "R1", "C1", "R2", "C2", "M", "GAMMA")},
+    **{f"EA_{symbol}": "kJ/mol" for symbol in ("R0", "R1", "C1", "R2", "C2", "M", "GAMMA", "I0")},
 }
 """Units by symbol; ``EA_<symbol>`` are activation energies of the Arrhenius fit."""
 
@@ -138,6 +163,35 @@ CIRCUIT_SYMBOLS: tuple[str, ...] = ("R0", "R1", "C1", "R2", "C2")
 
 HYSTERESIS_SYMBOLS: tuple[str, ...] = ("M", "GAMMA")
 """Hysteresis parameters (scalars)."""
+
+CHARGE_TRANSFER_SYMBOLS: tuple[str, ...] = ("I0",)
+"""Butler-Volmer exchange current (scalar)."""
+
+SCALAR_PARAMETER_SYMBOLS: tuple[str, ...] = HYSTERESIS_SYMBOLS + CHARGE_TRANSFER_SYMBOLS
+"""Parameters that are scalars even in SOC-dependent parameter sets."""
+
+FARADAY_CONSTANT = 96485.33212
+"""Faraday constant [C/mol]."""
+
+MOLAR_GAS_CONSTANT = 8.314462618
+"""Molar gas constant [J/(mol K)]."""
+
+CHARGE_TRANSFER_ALPHA = 0.5
+"""Transfer coefficient of the symmetric Butler-Volmer term."""
+
+
+def charge_transfer_overpotential(
+    current_a: ArrayLike, exchange_current_a: ArrayLike, temperature_c: ArrayLike
+) -> NDArray[np.float64]:
+    """Symmetric Butler-Volmer overpotential ``(RT / (alpha F)) asinh(I / (2 I0))`` [V].
+
+    Positive for discharge current (it lowers the terminal voltage). Inputs broadcast.
+    """
+    temperature_k = np.asarray(temperature_c, dtype=float) + 273.15
+    scale = MOLAR_GAS_CONSTANT * temperature_k / (CHARGE_TRANSFER_ALPHA * FARADAY_CONSTANT)
+    return scale * np.arcsinh(
+        np.asarray(current_a, dtype=float) / (2.0 * np.asarray(exchange_current_a, dtype=float))
+    )
 
 
 class CircuitValues(NamedTuple):
@@ -195,6 +249,10 @@ class TheveninParameters:
         Optional hysteresis rate gamma [-]: the hysteresis state relaxes towards its
         limit by a factor ``exp(-gamma * |dSOC|)`` per SOC throughput. Both hysteresis
         parameters or neither.
+    exchange_current_a
+        Optional Butler-Volmer exchange current I0 [A] of the instantaneous
+        charge-transfer overpotential (see module documentation). Requires the cell
+        temperature in simulation.
     """
 
     r0_ohm: float
@@ -205,6 +263,7 @@ class TheveninParameters:
     c2_farad: float | None = None
     hysteresis_v: float | None = None
     hysteresis_rate: float | None = None
+    exchange_current_a: float | None = None
 
     def __post_init__(self) -> None:
         for field in fields(self):
@@ -229,6 +288,16 @@ class TheveninParameters:
     def has_hysteresis(self) -> bool:
         """True if the hysteresis model is active."""
         return self.hysteresis_v is not None
+
+    @property
+    def has_charge_transfer(self) -> bool:
+        """True if the Butler-Volmer charge-transfer term is active."""
+        return self.exchange_current_a is not None
+
+    @property
+    def needs_temperature(self) -> bool:
+        """True if simulation needs the cell temperature."""
+        return self.has_charge_transfer
 
     @property
     def symbols(self) -> tuple[str, ...]:
@@ -315,6 +384,8 @@ class SOCDependentParameters:
         Optional second-branch tables [Ohm, F]; both or neither.
     hysteresis_v, hysteresis_rate
         Optional scalar hysteresis magnitude M [V] and rate gamma [-]; both or neither.
+    exchange_current_a
+        Optional scalar Butler-Volmer exchange current I0 [A].
     """
 
     soc_breakpoints: NDArray[np.float64]
@@ -326,6 +397,7 @@ class SOCDependentParameters:
     c2_farad: NDArray[np.float64] | None = None
     hysteresis_v: float | None = None
     hysteresis_rate: float | None = None
+    exchange_current_a: float | None = None
 
     def __post_init__(self) -> None:
         soc = _readonly(self.soc_breakpoints, "soc_breakpoints")
@@ -355,7 +427,7 @@ class SOCDependentParameters:
                 raise ParameterError(f"{name} values must be positive and finite.")
             object.__setattr__(self, name, values)
         object.__setattr__(self, "capacity_ah", _positive_scalar(self.capacity_ah, "capacity_ah"))
-        for name in ("hysteresis_v", "hysteresis_rate"):
+        for name in ("hysteresis_v", "hysteresis_rate", "exchange_current_a"):
             if getattr(self, name) is not None:
                 object.__setattr__(self, name, _positive_scalar(getattr(self, name), name))
 
@@ -379,6 +451,7 @@ class SOCDependentParameters:
             c2_farad=full(parameters.c2_farad),
             hysteresis_v=parameters.hysteresis_v,
             hysteresis_rate=parameters.hysteresis_rate,
+            exchange_current_a=parameters.exchange_current_a,
         )
 
     def resampled(self, soc_breakpoints: ArrayLike) -> SOCDependentParameters:
@@ -395,6 +468,7 @@ class SOCDependentParameters:
             c2_farad=values.c2_farad,
             hysteresis_v=self.hysteresis_v,
             hysteresis_rate=self.hysteresis_rate,
+            exchange_current_a=self.exchange_current_a,
         )
 
     @property
@@ -406,6 +480,16 @@ class SOCDependentParameters:
     def has_hysteresis(self) -> bool:
         """True if the hysteresis model is active."""
         return self.hysteresis_v is not None
+
+    @property
+    def has_charge_transfer(self) -> bool:
+        """True if the Butler-Volmer charge-transfer term is active."""
+        return self.exchange_current_a is not None
+
+    @property
+    def needs_temperature(self) -> bool:
+        """True if simulation needs the cell temperature."""
+        return self.has_charge_transfer
 
     @property
     def symbols(self) -> tuple[str, ...]:
@@ -446,7 +530,7 @@ class SOCDependentParameters:
         value = getattr(self, PARAMETER_ATTRIBUTES[symbol])
         if value is None:
             raise ParameterError(f"{symbol} is not part of this model.")
-        return float(value) if symbol in HYSTERESIS_SYMBOLS else np.array(value)
+        return float(value) if symbol in SCALAR_PARAMETER_SYMBOLS else np.array(value)
 
     def with_values(self, **changes: ArrayLike | float | None) -> SOCDependentParameters:
         """Return a copy with some attributes replaced (validation re-applied)."""
@@ -483,6 +567,7 @@ class SOCDependentParameters:
             "c2_farad": listed(self.c2_farad),
             "hysteresis_v": self.hysteresis_v,
             "hysteresis_rate": self.hysteresis_rate,
+            "exchange_current_a": self.exchange_current_a,
         }
 
     @classmethod
@@ -502,6 +587,7 @@ class SOCDependentParameters:
             c2_farad=array("c2_farad"),
             hysteresis_v=values.get("hysteresis_v"),
             hysteresis_rate=values.get("hysteresis_rate"),
+            exchange_current_a=values.get("exchange_current_a"),
         )
 
 
@@ -589,6 +675,8 @@ class SimulationResult:
         (None for temperature-independent parameters).
     hysteresis_voltage_series_v
         Hysteresis voltage ``M * h`` as simulated (M may vary with temperature).
+    charge_transfer_overpotential_v
+        Butler-Volmer charge-transfer overpotential [V] (None without that term).
     """
 
     time_s: NDArray[np.float64]
@@ -604,6 +692,7 @@ class SimulationResult:
     hysteresis_state: NDArray[np.float64] | None = None
     temperature_c: NDArray[np.float64] | None = None
     hysteresis_voltage_series_v: NDArray[np.float64] | None = None
+    charge_transfer_overpotential_v: NDArray[np.float64] | None = None
 
     def __len__(self) -> int:
         return self.time_s.size
@@ -635,6 +724,8 @@ class SimulationResult:
             columns["hysteresis_voltage_v"] = self.hysteresis_voltage_v
         if self.temperature_c is not None:
             columns["temperature_c"] = self.temperature_c
+        if self.charge_transfer_overpotential_v is not None:
+            columns["charge_transfer_overpotential_v"] = self.charge_transfer_overpotential_v
         return pd.DataFrame(columns)
 
 
@@ -838,8 +929,9 @@ class TheveninModel:
             the model has no hysteresis.
         temperature_c
             Cell temperature [degC], one value per sample or a scalar. Required for
-            temperature-dependent parameters, which follow it sample by sample; the
-            capacity is evaluated at the first sample. Ignored otherwise.
+            temperature-dependent parameters, which follow it sample by sample (the
+            capacity is evaluated at the first sample), and for models with a
+            Butler-Volmer term. Ignored otherwise.
 
         Returns
         -------
@@ -870,6 +962,17 @@ class TheveninModel:
             capacity = p.capacity_at(float(temperature[0]))
         else:
             capacity = p.capacity_ah
+            if p.has_charge_transfer:
+                if temperature_c is None:
+                    raise ParameterError(
+                        "temperature_c is required for models with a charge-transfer "
+                        "(Butler-Volmer) term."
+                    )
+                temperature = np.array(
+                    np.broadcast_to(np.asarray(temperature_c, dtype=float), time.shape)
+                )
+                if not np.all(np.isfinite(temperature)):
+                    raise ParameterError("temperature_c contains non-finite values.")
         initial_rc = np.atleast_1d(np.asarray(initial_polarization_v, dtype=float))
         if initial_rc.size == 1 and p.n_rc == 2:
             if initial_rc[0] != 0.0:
@@ -889,6 +992,7 @@ class TheveninModel:
         )
         hysteresis_rate: Any = getattr(p, "hysteresis_rate", None)
         hysteresis_magnitude: Any = getattr(p, "hysteresis_v", None)
+        exchange_current: Any = getattr(p, "exchange_current_a", None)
         r0: float | NDArray[np.float64]
         if isinstance(p, TemperatureDependentParameters):
             at_samples = p.evaluate(soc, temperature)
@@ -902,6 +1006,7 @@ class TheveninModel:
                 branches.append((at_intervals.r2_ohm, at_intervals.c2_farad))  # type: ignore[arg-type]
             hysteresis_rate = at_intervals.hysteresis_rate
             hysteresis_magnitude = at_samples.hysteresis_v
+            exchange_current = at_samples.exchange_current_a
         elif isinstance(p, TheveninParameters):
             r0 = p.r0_ohm
             branches = [(p.r1_ohm, p.c1_farad)]
@@ -933,7 +1038,12 @@ class TheveninModel:
             )
             hysteresis_voltage = hysteresis_magnitude * hysteresis_state
         ocv = self.ocv_curve.evaluate_or_nan(soc)
+        overpotential = None
+        if exchange_current is not None:
+            overpotential = charge_transfer_overpotential(current, exchange_current, temperature)
         terminal = ocv + hysteresis_voltage - current * r0 - polarization
+        if overpotential is not None:
+            terminal = terminal - overpotential
 
         event = self._first_limit_event(time, soc, terminal)
         truncated = False
@@ -953,6 +1063,8 @@ class TheveninModel:
                     hysteresis_voltage = hysteresis_voltage[:end]  # type: ignore[index]
                 if temperature is not None:
                     temperature = temperature[:end]
+                if overpotential is not None:
+                    overpotential = overpotential[:end]
                 truncated = True
             elif on_limit == "warn":
                 warnings.warn(str(event), OperatingLimitWarning, stacklevel=2)
@@ -982,6 +1094,7 @@ class TheveninModel:
             hysteresis_voltage_series_v=(
                 np.asarray(hysteresis_voltage) if hysteresis_state is not None else None
             ),
+            charge_transfer_overpotential_v=overpotential,
         )
 
     def _first_limit_event(

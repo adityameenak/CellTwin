@@ -388,6 +388,7 @@ class DigitalTwin:
                 current_interpolation=self.current_interpolation,
                 rest_threshold_a=self.rest_threshold_a,
                 initial_hysteresis=initial_hysteresis,
+                temperature_c=calibration.temperature_c,
                 **fit_options,
             )
         else:
@@ -413,6 +414,7 @@ class DigitalTwin:
                 current_interpolation=self.current_interpolation,
                 rest_threshold_a=self.rest_threshold_a,
                 initial_hysteresis=initial_hysteresis,
+                temperature_c=calibration.temperature_c,
                 **fit_options,
             )
         self.parameters = result.parameters
@@ -523,12 +525,12 @@ class DigitalTwin:
                 )
 
         temperature_input = None
-        if isinstance(model.parameters, TemperatureDependentParameters):
+        if getattr(model.parameters, "needs_temperature", False):
             temperature_input = evaluation.temperature_c
             if temperature_input is None or not np.all(np.isfinite(temperature_input)):
                 raise ParameterError(
-                    "Temperature-dependent parameters need a complete temperature_c column "
-                    "in the evaluation data."
+                    "These parameters (temperature-dependent or with a Butler-Volmer term) "
+                    "need a complete temperature_c column in the evaluation data."
                 )
         simulation = model.simulate(
             evaluation.time_s,

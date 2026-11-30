@@ -128,6 +128,45 @@ h_{k+1} = e^{-\gamma\Delta q} h_k - \big(1 - e^{-\gamma\Delta q}\big)\operatorna
 | \(\gamma\) | – | Hysteresis rate: one e-fold change of \(h\) per \(1/\gamma\) of SOC throughput |
 | \(h_0\) | – | Initial hysteresis state: +1 after a full charge, −1 after a long discharge |
 
+## Current-dependent resistance (Butler-Volmer)
+
+In the linear circuit above the voltage drop across R0 and the RC branches is
+proportional to current. Charge-transfer kinetics are not: the overpotential needed to
+drive a reaction grows roughly logarithmically at high current. An optional term adds
+the symmetric Butler-Volmer overpotential, solved for \(\eta\):
+
+\[
+I = 2 I_0 \sinh\!\left(\frac{\alpha F \eta}{R T}\right)
+\quad\Longrightarrow\quad
+\eta(I, T) = \frac{R T}{\alpha F}\,\operatorname{asinh}\!\left(\frac{I}{2 I_0}\right),
+\qquad \alpha = 0.5
+\]
+
+\[
+V = \mathrm{OCV}(\mathrm{SOC}) + M h - I R_0 - V_{p1} - V_{p2} - \eta(I, T)
+\]
+
+- **Small currents.** \(\eta \approx I \cdot RT/(F I_0)\): the term acts as an extra
+  ohmic resistance \(R_\mathrm{ct} = RT/(F I_0)\).
+- **Large currents.** \(\eta \approx (2RT/F)\ln(I/I_0)\) (Tafel regime): the effective
+  resistance \(\eta/I\) falls with current.
+- **Temperature.** \(T\) is the measured cell temperature at each sample, so
+  `temperature_c` is required whenever the term is present. \(I_0\) itself is usually
+  strongly thermally activated; it can be scheduled on temperature like any other
+  parameter (per-temperature sets or a global Arrhenius fit).
+- **One parameter.** The exchange current \(I_0\) [A] is a single scalar for the whole
+  cell. It lumps both electrodes and their electrochemically active areas; it is not a
+  current density. \(\alpha\) is fixed at 0.5 (symmetric kinetics), because the
+  available pulse data cannot separate anodic and cathodic transfer coefficients.
+- **Instantaneous.** The overpotential follows the current with no dynamics of its
+  own; the double-layer charging time is assumed short compared with the sampling
+  interval. With the term present, R0 represents the remaining, purely ohmic part of
+  the instantaneous resistance.
+
+| Parameter | Unit | Meaning |
+|---|---|---|
+| \(I_0\) | A | Cell-level exchange current; small-signal charge-transfer resistance \(RT/(F I_0)\) |
+
 ## Temperature dependence
 
 `TemperatureDependentParameters` holds one calibrated parameter set per temperature
@@ -173,7 +212,7 @@ curve is never extrapolated.
 | Assumption | Consequence | Planned extension |
 |---|---|---|
 | Temperature is an input (measured), not predicted | Temperature-dependent parameters need the measured cell temperature; no thermal prediction | Lumped thermal model |
-| Parameters independent of current (and of SOC unless tabulated) | Errors grow at SOC extremes and high rates where kinetics are nonlinear | SOC tables available; temperature and current dependence planned |
+| Circuit elements independent of current; optional charge-transfer term with symmetric kinetics (α = 0.5) and a scalar \(I_0\) | Diffusion-related nonlinearity at high rates and low SOC is not represented | SOC tables, temperature dependence and a Butler-Volmer term available; concentration overpotential not modelled |
 | One or two RC branches | Long diffusion tails are approximated by at most two time constants | Fractional elements |
 | One-state hysteresis with constant M and γ (optional) | No SOC dependence of the hysteresis magnitude, no instantaneous hysteresis | SOC-dependent M |
 | Fixed capacity, Coulombic efficiency 1 | No ageing within a simulation | Degradation models |
@@ -183,3 +222,7 @@ curve is never extrapolated.
 
 G. L. Plett, *Battery Management Systems, Volume I: Battery Modeling*, Artech House,
 2015. A standard treatment of equivalent-circuit models and their discretization.
+
+A. J. Bard and L. R. Faulkner, *Electrochemical Methods: Fundamentals and
+Applications*, 2nd ed., Wiley, 2001. Electrode kinetics and the Butler-Volmer
+equation.

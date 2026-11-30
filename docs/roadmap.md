@@ -1,16 +1,18 @@
 # Roadmap
 
 The architecture separates data, models, estimation and workflow so that the following
-can be added without restructuring. Items are listed roughly in planned order. None is
-implemented in v0.1.0.
+can be added without restructuring. Items are listed roughly in planned order. Parts
+marked "done" are implemented (unreleased; see the changelog); the rest are planned.
 
 ## 1. Experimental validation and dataset adapters
 Adapters for public datasets (e.g. NASA, CALCE, Oxford) producing `CyclingData`, with
 each dataset's licence verified, and a validation report on real cells.
 
 ## 2. Richer equivalent-circuit models
-2RC models; SOC- and temperature-dependent parameter look-up tables; OCV hysteresis;
-OCV extraction from low-rate and GITT data; fitting the initial polarization.
+Done: 2RC models, SOC- and temperature-dependent parameters, one-state OCV hysteresis,
+a Butler-Volmer charge-transfer term, OCV extraction from low-rate data. Next:
+concentration overpotential or SOC-dependent exchange current, OCV extraction from GITT
+data, fitting the initial polarization.
 
 ## 3. State estimation
 Extended and unscented Kalman filters for online SOC estimation; SOH estimation;
