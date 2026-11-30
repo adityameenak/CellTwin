@@ -17,7 +17,13 @@ from celltwin.estimation.soc_dependent_fitting import (
     breakpoint_name,
     fit_thevenin_soc_dependent,
 )
-from celltwin.estimation.temperature import ArrheniusFit, fit_arrhenius
+from celltwin.estimation.temperature import (
+    ArrheniusFit,
+    ArrheniusModelFit,
+    CalibrationRecord,
+    fit_arrhenius,
+    fit_thevenin_arrhenius,
+)
 
 __all__ = [
     "DEFAULT_BOUNDS",
@@ -25,6 +31,8 @@ __all__ = [
     "SCALAR_SYMBOLS",
     "SOC_DEPENDENT_SYMBOLS",
     "ArrheniusFit",
+    "ArrheniusModelFit",
+    "CalibrationRecord",
     "ErrorMetrics",
     "FitResult",
     "IdentifiabilityDiagnostics",
@@ -34,6 +42,7 @@ __all__ = [
     "compute_error_metrics",
     "fit_arrhenius",
     "fit_thevenin",
+    "fit_thevenin_arrhenius",
     "fit_thevenin_soc_dependent",
     "pseudo_ocv_from_low_rate_test",
     "soc_from_rest_voltage",

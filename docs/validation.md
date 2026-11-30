@@ -40,6 +40,7 @@ Reference files are in `datasets/synthetic/` (see the README there).
 | Identifiability | Coarse constant-current data trigger correlation, sensitivity and sampling warnings; zero current gives rank deficiency; estimates on bounds are flagged |
 | Data | Unit conversion, column mapping, sign flip, datetime parsing, missing/duplicate/non-monotonic detection, no filling or dropping |
 | Workflow | Full CSV-based calibration and validation; warnings on calibration-data reuse and temperature mismatch |
+| Temperature dependence | Exact at calibration temperatures; piecewise-Arrhenius interpolation reproduces pure Arrhenius laws; end values held; constant temperature equals the isothermal snapshot; resistance follows instantaneous temperature; Arrhenius-fit recovery; leave-one-temperature-out on synthetic Arrhenius truth is exact; global Arrhenius fit recovers reference values and activation energies with self-heating, R0 tables and temperature-constant symbols; the centroid reference weakens parameter coupling |
 | Second RC branch and hysteresis | Two-branch step response and hysteresis under constant current match closed forms (both interpolations); hysteresis direction, rest invariance and bounds; initial-state validation; constant 2RC tables equal constant 2RC; exact recovery of all seven parameters (R0, R1, C1, R2, C2, M, γ) from noise-free data; structure inference from supplied symbols; scalar hysteresis in SOC-dependent fits; the initial hysteresis state matters in prediction |
 | SOC-dependent parameters | Table validation and interpolation; constant tables reproduce constant parameters to 1e-14 V; local relaxation and ohmic step at different SOC; second-order convergence of the midpoint scheme; exact recovery of 30 table values from noise-free data; noisy recovery; smoothing reduces roughness; unexcited breakpoints flagged |
 | McMaster adapter and pseudo-OCV | `meas` struct parsing, file-name parsing, sign conversion, repeated-timestamp policy, symmetric-overpotential OCV recovery; real-file checks when data are present |
@@ -105,4 +106,20 @@ tuning cycles and reported on seven test cycles:
   diagnostic of OCV/capacity mismatch under dynamic load.
 
 The remaining error points to current-dependent resistance and the OCV/capacity
-description at low SOC. One cell at one temperature has been validated so far.
+description at low SOC.
+
+### Temperature dependence: LG 18650HG2 from −20 to 40 °C (done)
+
+The 25 °C structure was calibrated at six temperatures and six models were compared on
+held-out drive cycles ([results](datasets/lg_hg2.md)).
+
+- 25 °C parameters used everywhere give 334 mV median error at −20 °C.
+- Per-temperature calibrations scheduled on measured cell temperature give 85.6, 103.0,
+  55.6, 27.9, 26.5 and 22.4 mV from −20 to 40 °C.
+- A global Arrhenius fit gives 113.1, 77.6, 41.9, 38.6, 30.3 and 33.6 mV.
+- Leave-one-temperature-out predictions reach 31–92 mV at interior temperatures and
+  are much worse at the extremes.
+- R0 follows an Arrhenius law (22 kJ/mol, R² = 0.94); R1, τ1 and the hysteresis
+  parameters are not consistently identified across temperatures.
+
+One cell has been validated so far.

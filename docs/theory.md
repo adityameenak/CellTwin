@@ -128,6 +128,38 @@ h_{k+1} = e^{-\gamma\Delta q} h_k - \big(1 - e^{-\gamma\Delta q}\big)\operatorna
 | \(\gamma\) | – | Hysteresis rate: one e-fold change of \(h\) per \(1/\gamma\) of SOC throughput |
 | \(h_0\) | – | Initial hysteresis state: +1 after a full charge, −1 after a long discharge |
 
+## Temperature dependence
+
+`TemperatureDependentParameters` holds one calibrated parameter set per temperature
+(constant or SOC tables, all with the same structure). Between calibration
+temperatures every positive parameter is interpolated **linearly in \(\ln p\) versus
+\(1/T\)**:
+
+\[
+\ln p(T) = (1-w)\ln p_i + w \ln p_{i+1},\qquad
+w = \frac{1/T - 1/T_i}{1/T_{i+1} - 1/T_i}
+\]
+
+This piecewise Arrhenius interpolation reproduces the calibrated values exactly, and
+reproduces any pure Arrhenius law \(p \propto e^{E_a/RT}\) exactly. Outside the
+calibrated range the end values are held.
+
+**Scheduling on measured temperature.** Pass the measured cell temperature
+(`temperature_c`, one value per sample) to `TheveninModel.simulate`. R0 follows each
+sample's temperature, and the RC branches and the hysteresis rate follow each
+interval's mean temperature, so self-heating during a test changes the parameters as
+it happens. Capacity, which sets the SOC scale, is interpolated linearly in
+temperature at the first sample and then held. Pass the OCV curve that applies at the
+test's ambient temperature.
+
+Temperature here is an **input**, not a state: CellTwin does not yet predict
+temperature. A lumped thermal model is on the roadmap.
+
+| Assumption | Consequence |
+|---|---|
+| Parameters depend on temperature through the calibrated sets (or Arrhenius laws) | Accuracy depends on how well each calibration identifies its parameters |
+| Capacity and OCV fixed per simulation | Large temperature swings within one test change the SOC scale in reality but not in the model |
+
 ## Operating limits
 
 `OperatingLimits` defines voltage and SOC windows. When a simulation leaves the window,
@@ -140,7 +172,7 @@ curve is never extrapolated.
 
 | Assumption | Consequence | Planned extension |
 |---|---|---|
-| Isothermal; parameters independent of temperature | Parameters valid only near the calibration temperature (CellTwin warns on > 5 °C mismatch) | Lumped thermal model, temperature-dependent parameters |
+| Temperature is an input (measured), not predicted | Temperature-dependent parameters need the measured cell temperature; no thermal prediction | Lumped thermal model |
 | Parameters independent of current (and of SOC unless tabulated) | Errors grow at SOC extremes and high rates where kinetics are nonlinear | SOC tables available; temperature and current dependence planned |
 | One or two RC branches | Long diffusion tails are approximated by at most two time constants | Fractional elements |
 | One-state hysteresis with constant M and γ (optional) | No SOC dependence of the hysteresis magnitude, no instantaneous hysteresis | SOC-dependent M |
