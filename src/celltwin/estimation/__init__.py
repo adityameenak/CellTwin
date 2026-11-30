@@ -17,6 +17,13 @@ from celltwin.estimation.soc_dependent_fitting import (
     breakpoint_name,
     fit_thevenin_soc_dependent,
 )
+from celltwin.estimation.state_estimation import (
+    EKFNoise,
+    ExtendedKalmanFilter,
+    StateEstimate,
+    StateEstimationResult,
+    voltage_error_statistics,
+)
 from celltwin.estimation.temperature import (
     ArrheniusFit,
     ArrheniusModelFit,
@@ -33,11 +40,15 @@ __all__ = [
     "ArrheniusFit",
     "ArrheniusModelFit",
     "CalibrationRecord",
+    "EKFNoise",
     "ErrorMetrics",
+    "ExtendedKalmanFilter",
     "FitResult",
     "IdentifiabilityDiagnostics",
     "ParameterEstimate",
     "PseudoOCVResult",
+    "StateEstimate",
+    "StateEstimationResult",
     "breakpoint_name",
     "compute_error_metrics",
     "fit_arrhenius",
@@ -46,4 +57,5 @@ __all__ = [
     "fit_thevenin_soc_dependent",
     "pseudo_ocv_from_low_rate_test",
     "soc_from_rest_voltage",
+    "voltage_error_statistics",
 ]

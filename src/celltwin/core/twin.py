@@ -2,12 +2,13 @@
 
 Scope in version 0.1
 --------------------
-:class:`DigitalTwin` is named for where the project is heading. In v0.1 it is a
-**calibrated, static equivalent-circuit model**: parameters are estimated offline from
-a calibration dataset and then used for prediction. It does not yet ingest streaming
-measurements, update states online (e.g. Kalman filtering), or track parameter drift
-with ageing. Those capabilities are on the roadmap. Until they exist the object should
-not be described as a full digital twin.
+:class:`DigitalTwin` is named for where the project is heading. Its parameters are
+estimated offline from a calibration dataset and then held fixed. Its **states** (SOC,
+RC voltages, hysteresis, diffusion) can be updated from new measurements with an
+extended Kalman filter (:meth:`DigitalTwin.estimate_states`,
+:meth:`DigitalTwin.state_estimator`). It does not yet update parameters or capacity
+online, track ageing, or keep a persistent history of the cell, so it should not be
+described as a complete digital twin.
 """
 
 from __future__ import annotations
@@ -27,6 +28,11 @@ from celltwin.data.loader import ColumnMapping, from_dataframe, load_csv
 from celltwin.estimation.metrics import ErrorMetrics, compute_error_metrics
 from celltwin.estimation.parameter_fitting import FitResult, fit_thevenin, soc_from_rest_voltage
 from celltwin.estimation.soc_dependent_fitting import fit_thevenin_soc_dependent
+from celltwin.estimation.state_estimation import (
+    EKFNoise,
+    ExtendedKalmanFilter,
+    StateEstimationResult,
+)
 from celltwin.exceptions import CellTwinWarning, ModelNotCalibratedError, ParameterError
 from celltwin.models.electrical import (
     CircuitParameters,
@@ -153,6 +159,7 @@ class DigitalTwin:
         self.fit_result: FitResult | None = None
         self.calibration_history: list[FitResult] = []
         self.evaluations: list[EvaluationResult] = []
+        self.state_estimates: list[StateEstimationResult] = []
         self._calibration_hash: str | None = None
         self._calibration_temperature_c: float | None = None
 
@@ -553,6 +560,80 @@ class DigitalTwin:
         self.evaluations.append(result)
         return result
 
+    # ------------------------------------------------------------------ state estimation
+    def state_estimator(
+        self, noise: EKFNoise | None = None, *, current_bias: bool = False
+    ) -> ExtendedKalmanFilter:
+        """Extended Kalman filter on the calibrated model, for online (sample-by-sample) use.
+
+        Call :meth:`ExtendedKalmanFilter.reset` and then
+        :meth:`ExtendedKalmanFilter.step` for each new measurement. With
+        ``current_bias=True`` the current-sensor offset is estimated as a state.
+        """
+        return ExtendedKalmanFilter(
+            self._require_parameters(),
+            self._require_ocv(),
+            noise,
+            current_interpolation=self.current_interpolation,
+            current_bias=current_bias,
+        )
+
+    def estimate_states(
+        self,
+        data: DataSource,
+        *,
+        initial_soc_std: float,
+        initial_soc: float | None = None,
+        noise: EKFNoise | None = None,
+        mapping: ColumnMapping | None = None,
+        strict: bool = True,
+        initial_hysteresis: float = 0.0,
+        hysteresis_std: float = 0.5,
+        current_bias: bool = False,
+        current_bias_std_a: float = 0.1,
+        **read_csv_kwargs: Any,
+    ) -> StateEstimationResult:
+        """Estimate SOC and the other model states of a dataset with an extended Kalman filter.
+
+        Parameters
+        ----------
+        data
+            Measurements (CSV path, DataFrame or :class:`CyclingData`). Missing voltages
+            are allowed (no update at those samples); time and current must be complete.
+        initial_soc_std
+            Standard deviation of the initial SOC guess (e.g. 0.2 if essentially unknown).
+        initial_soc
+            Initial SOC guess; inferred from a rest voltage at the first sample if omitted.
+        noise
+            Noise model (:class:`EKFNoise`); its ``voltage_std_v`` should reflect the
+            model's voltage error on dynamic data.
+        initial_hysteresis, hysteresis_std
+            Prior of the hysteresis state (ignored without hysteresis).
+        current_bias, current_bias_std_a
+            Estimate the current-sensor offset as a state, with this prior standard
+            deviation [A] around zero.
+        mapping, strict, **read_csv_kwargs
+            Import options when ``data`` is a path or DataFrame.
+        """
+        dataset = self._as_cycling_data(data, mapping, strict, read_csv_kwargs)
+        if initial_soc is None:
+            initial_soc = self.initial_soc_from_rest(dataset)
+        estimator = self.state_estimator(noise, current_bias=current_bias)
+        temperature = dataset.temperature_c if estimator.needs_temperature else None
+        result = estimator.run(
+            dataset.time_s,
+            dataset.current_a,
+            dataset.voltage_v,
+            initial_soc,
+            initial_soc_std,
+            temperature_c=temperature,
+            initial_hysteresis=initial_hysteresis,
+            hysteresis_std=hysteresis_std,
+            current_bias_std_a=current_bias_std_a,
+        )
+        self.state_estimates.append(result)
+        return result
+
     # ------------------------------------------------------------------ reporting
     def plot_results(self) -> list[Figure]:
         """Plot measured vs simulated voltage for the latest fit and evaluation.
@@ -634,7 +715,7 @@ class DigitalTwin:
         if self.evaluations:
             lines.append("  latest evaluation: " + str(self.evaluations[-1].metrics))
         lines.append(
-            "  status: static calibrated model (online state/parameter updating not yet "
-            "implemented)"
+            "  status: fixed calibrated parameters; states can be estimated online (EKF); "
+            "online parameter updating not yet implemented"
         )
         return "\n".join(lines)

@@ -25,6 +25,7 @@ nav:
       - LG 18650HG2 (McMaster): datasets/lg_hg2.md
   - Model theory: theory.md
   - Parameter estimation: parameter-estimation.md
+  - State estimation: state-estimation.md
   - Scientific validation: validation.md
   - API reference: api.md
   - Roadmap: roadmap.md

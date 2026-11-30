@@ -8,6 +8,7 @@ Main entry points
 * :func:`load_csv` / :class:`ColumnMapping` - data import with unit conversion.
 * :class:`TheveninModel` / :class:`TheveninParameters` - first-order ECM.
 * :func:`fit_thevenin` - nonlinear least-squares parameter estimation.
+* :class:`ExtendedKalmanFilter` - online SOC and state estimation from measurements.
 """
 
 from celltwin.core.twin import DigitalTwin, EvaluationResult
@@ -16,6 +17,11 @@ from celltwin.data.loader import ColumnMapping, from_dataframe, load_csv
 from celltwin.estimation.metrics import ErrorMetrics, compute_error_metrics
 from celltwin.estimation.parameter_fitting import FitResult, fit_thevenin
 from celltwin.estimation.soc_dependent_fitting import fit_thevenin_soc_dependent
+from celltwin.estimation.state_estimation import (
+    EKFNoise,
+    ExtendedKalmanFilter,
+    StateEstimationResult,
+)
 from celltwin.models.electrical import (
     OperatingLimits,
     SimulationResult,
@@ -32,13 +38,16 @@ __all__ = [
     "ColumnMapping",
     "CyclingData",
     "DigitalTwin",
+    "EKFNoise",
     "ErrorMetrics",
     "EvaluationResult",
+    "ExtendedKalmanFilter",
     "FitResult",
     "OCVCurve",
     "OperatingLimits",
     "SOCDependentParameters",
     "SimulationResult",
+    "StateEstimationResult",
     "TemperatureDependentParameters",
     "TheveninModel",
     "TheveninParameters",

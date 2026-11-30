@@ -8,6 +8,26 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- State estimation: `ExtendedKalmanFilter` estimates SOC and every other model state
+  (RC voltages, hysteresis, diffusion state) from measured current, voltage and,
+  where needed, temperature.
+  - Works with constant, SOC-dependent and temperature-dependent parameters and with
+    the Butler-Volmer and concentration terms.
+  - Uses the simulator's exact discretization, so without updates it reproduces
+    `TheveninModel.simulate`. Joseph-form covariance update.
+  - Batch (`run` → `StateEstimationResult`) and online (`reset`/`step` →
+    `StateEstimate`) use. Missing voltages skip the update and are never filled.
+  - `EKFNoise` noise model, including a voltage-error correlation time that inflates
+    the update variance for autocorrelated model error. `EKFNoise.from_residuals` and
+    `voltage_error_statistics` identify it from open-loop residuals.
+  - Optional current-sensor offset state (`current_bias=True`, state `i_bias`,
+    random walk `EKFNoise.current_bias_rate`); all state equations and the voltage
+    use the corrected current.
+  - `DigitalTwin.estimate_states` and `DigitalTwin.state_estimator`.
+  - `examples/lg_hg2_state_estimation.py`: unknown-initial-SOC and biased-current-sensor
+    scenarios on held-out LG HG2 drive cycles at six temperatures, with and without the
+    offset state.
+- `OCVCurve.derivative` builds the PCHIP derivative once and caches it.
 - Concentration (diffusion) overpotential: a dimensionless diffusion state x with
   τ_d dx/dt = I/I_lim − x (integrated exactly) and η_c = (RT/F)·ln((1+x)/(1−x)),
   using the measured cell temperature. Two new parameters: limiting current `ILIM`

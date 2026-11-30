@@ -498,3 +498,76 @@ shape; an exploratory constant-parameter prototype of it gave mixed results (bet
   temperature instead of independent fits.
 - **A lumped thermal model**, to predict the cell temperature that the model currently
   takes from measurements.
+
+## State estimation (EKF)
+
+`examples/lg_hg2_state_estimation.py` (about 20 minutes) runs the extended Kalman
+filter ([method](../state-estimation.md)) on the same held-out drive cycles as above.
+
+**Protocol**
+
+- **Model at each temperature**: model B+BV, i.e. 1RC + hysteresis + Butler-Volmer
+  with R0 tabulated over SOC, calibrated on that temperature's trimmed HPPC test. The
+  C/20 pseudo-OCV and capacity come from the same temperature.
+- **Noise model**: σ<sub>V</sub> = 28.3 mV and τ<sub>c</sub> = 362 s. These are the
+  median RMS value and correlation time of the 25 °C model's open-loop residuals on the
+  tuning cycles Mixed1–4, from `EKFNoise.from_residuals`. They are used unchanged at
+  all temperatures; process noise keeps its defaults. Nothing was tuned on test cycles.
+- **Reference SOC**: Coulomb counting of the measured current from SOC 1 with the C/20
+  capacity. It shares the current sensor's error and the capacity definition of the
+  pseudo-OCV.
+- **Test cycles**: as in the temperature comparison. At 25 °C Mixed1–4 (tuning) and the
+  empty HWFET file are excluded; 10 °C LA92 fails data validation; the 40 °C Mixed4–8
+  runs start at about 23 °C and are excluded.
+- **Scenario 1, unknown initial SOC**: the filter starts 20 % into each record, under
+  load, with SOC 0.5 ± 0.3 and hysteresis 0 ± 0.6. It is also run with the voltage error
+  treated as white (τ<sub>c</sub> = 0), and with a current-offset state (prior
+  0 ± 0.2 A).
+- **Scenario 2, biased current sensor**: +0.1 A is added to the measured current, and
+  the filter starts from the correct state (SOC 1 ± 0.01, hysteresis +1). It runs
+  without and with the offset state (prior 0 ± 0.2 A, twice the injected offset). A
+  control runs the offset-state filter on the unmodified current.
+
+Median results per temperature are on the [state-estimation page](../state-estimation.md#validation-on-the-lg-18650hg2-20-to-40-c).
+Per-cycle results are written to `examples/output/lg_hg2_state_estimation/`. At 25 °C,
+scenario 1 (errors in % SOC, from 10 minutes after the start):
+
+| Cycle | Initial error | First within 2 % | RMSE | Max error | Within 3σ |
+|---|---|---|---|---|---|
+| UDDS | −31.3 | first update | 0.57 | 1.65 | 1.00 |
+| LA92 | −31.3 | first update | 0.38 | 1.10 | 1.00 |
+| US06 | −30.6 | 935 s | 1.35 | 4.15 | 1.00 |
+| Mixed5 | −32.0 | 552 s | 0.73 | 1.76 | 1.00 |
+| Mixed6 | −28.0 | first update | 0.64 | 1.66 | 1.00 |
+| Mixed7 | −27.5 | 830 s | 0.89 | 2.32 | 1.00 |
+| Mixed8 | −39.6 | 1527 s | 1.37 | 4.22 | 1.00 |
+
+The first update can remove most of the initial error at once. The prior is wide
+(±0.3), and a single sample is not yet discounted for correlation.
+
+**Findings**
+
+- **10–40 °C**: median SOC RMSE 0.60–1.42 %, with every error inside the filter's 3σ
+  bound.
+- **0 °C and below**: 4–7 %. The model's voltage error is 1.7–4× the 25 °C noise
+  model, so the estimate is biased and over-confident.
+- **White-noise variant**: treating the model error as white converges faster but is
+  1.3–2.3× less accurate at 10–40 °C, and only 6–12 % of its errors lie within 3σ.
+- **Biased current sensor**: without an offset state the filter removes only 4–54 % of
+  the Coulomb-counting drift (median per temperature).
+- **With the offset state** the estimate exceeds the control's by 0.098–0.099 A
+  (median, 0.1 A injected) at every temperature. The final SOC error matches the
+  control's to within 0.06 % SOC: 1.0–2.1 % at 10–40 °C, with every error inside 3σ.
+  Without an injected offset the filter infers −0.01 to −0.10 A, from model error or a
+  real sensor offset.
+- **Cost of the offset state**: with an unknown initial SOC and no injected offset it
+  raises the median RMSE (25 °C 0.73 → 0.96 %, 40 °C 0.60 → 1.15 %, −20 °C
+  5.77 → 10.01 %).
+
+Next steps indicated by these results:
+
+- **Joint estimation of offset and capacity** (a gain error of the current sensor looks
+  like a capacity error).
+- **A noise model that grows with model error**, e.g. per temperature.
+- **Better cold-temperature models**: below 0 °C the filter cannot be more accurate
+  than the model it runs.

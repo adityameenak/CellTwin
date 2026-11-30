@@ -7,10 +7,11 @@ data through to a calibrated, validated predictive model: data ingestion and
 validation, equivalent-circuit simulation, parameter estimation with identifiability
 diagnostics, and prediction on independent data.
 
-> **Status: v0.1.0 (alpha).** In this release CellTwin is a *calibrated static model*.
-> Parameters are estimated offline and then used for prediction. It does not yet
-> update states or parameters from streaming measurements, so it is not yet a digital
-> twin in the full sense. That is the goal of the roadmap below.
+> **Status: v0.1.0 (alpha).** Parameters are estimated offline and then held fixed.
+> An extended Kalman filter updates the model's **states** (SOC, polarization,
+> hysteresis) from new measurements, but parameters and capacity are not yet updated
+> online, so CellTwin is not yet a digital twin in the full sense. That is the goal of
+> the roadmap below.
 
 ---
 
@@ -187,6 +188,7 @@ Further detail: [`docs/theory.md`](docs/theory.md),
 | Preprocessing | Charge/discharge/rest identification, step labelling, Coulomb counting (trapezoid / zero-order hold), charge and discharge throughput, capacity to a voltage cut-off, per-cycle capacity, energy, Coulombic and energy efficiency |
 | Models | Thevenin ECM with one or two RC branches, optional one-state hysteresis an optional Butler-Volmer charge-transfer overpotential (current-dependent resistance) and an optional concentration (diffusion) overpotential; constant, SOC-dependent (look-up table) or temperature-dependent (piecewise-Arrhenius, scheduled on measured cell temperature) parameters; user-supplied OCV-SOC curve (PCHIP or linear), exact solver for irregular sampling, voltage/SOC operating limits with warn/stop/raise behaviour |
 | Estimation | Pseudo-OCV extraction from low-rate (C/20) discharge/charge tests. R0, R1, C1, R2, C2, hysteresis magnitude and rate, exchange current I0, limiting current and diffusion time constant, and initial SOC by bounded least squares; SOC-dependent tables with optional smoothness penalty; Arrhenius analysis and a global Arrhenius fit across temperatures; standard errors, correlations, identifiability warnings; RMSE, MAE, max error, bias |
+| State estimation | Extended Kalman filter for SOC and all model states (RC voltages, hysteresis, diffusion), optionally the current-sensor offset, with every model type; same exact discretization as the simulator; Joseph-form update; batch (`run`) and sample-by-sample (`step`) use; missing voltages skipped, never filled; noise model with a correlation time for autocorrelated model error, identified from open-loop residuals (`EKFNoise.from_residuals`) |
 | Validation | Separate evaluation datasets with automatic detection of calibration-data reuse and temperature mismatch |
 | Visualization | Voltage/current/temperature vs time, SOC, model states, measured vs simulated voltage with residuals, residual histograms, capacity vs cycle, OCV vs SOC |
 | Synthetic data | Reproducible, clearly labelled HPPC-style, dynamic and constant-current datasets from known parameters |
@@ -295,6 +297,33 @@ cycles not used for calibration ([details](docs/datasets/lg_hg2.md)):
   largest US06 residuals at −20 °C are not reduced by either non-linear term. An exploratory
   pulse analysis suggests charge-transfer dynamics as a candidate.
 
+### State estimation: LG 18650HG2 from −20 to 40 °C
+
+An extended Kalman filter runs each temperature's calibrated model on held-out drive
+cycles. The noise model was fixed from 25 °C tuning-cycle residuals (28.3 mV, 362 s
+correlation time). SOC is compared with Coulomb counting from a full charge
+([details](docs/state-estimation.md)).
+
+| Median SOC error [%] | −20 °C | −10 °C | 0 °C | 10 °C | 25 °C | 40 °C |
+|---|---|---|---|---|---|---|
+| Unknown initial SOC (31–35 % off, started under load): RMSE after 10 min | 5.77 | 7.19 | 4.24 | 1.42 | 0.73 | 0.60 |
+| Current sensor +0.1 A: Coulomb counting, final error | 5.04 | 6.65 | 7.20 | 7.68 | 7.81 | 7.79 |
+| Current sensor +0.1 A: EKF, final error | 3.18 | 6.22 | 5.89 | 4.32 | 4.48 | 3.75 |
+| Current sensor +0.1 A: EKF with offset state, final error | 1.28 | 6.15 | 4.07 | 1.77 | 2.07 | 1.00 |
+
+- **At 10–40 °C the filter tracks SOC to about 1 %** from a 30 % wrong start, and every
+  error lies within its 3σ bound.
+- **Modelling the correlation of the model error matters.** A white-noise filter is
+  1.3–2.3× less accurate there, and its 3σ bound holds for only 6–12 % of samples.
+- **At 0 °C and below SOC errors are 4–7 %**: the filter cannot be better than the
+  model it runs.
+- **A current-sensor offset needs an offset state.** Without one the filter removes
+  only 4–54 % of the drift. With one it attributes 0.098–0.099 A of the injected 0.1 A
+  (relative to a control run), and the remaining SOC error is the model's own.
+  The offset state costs some accuracy when there is no offset (25 °C: 0.73 → 0.96 %).
+
+![EKF on LG HG2](docs/images/lg_hg2_state_estimation.png)
+
 ### Data pipeline on experimental data: NASA PCoE Battery Data Set
 
 The data pipeline has been checked against real cycling data from the
@@ -330,7 +359,11 @@ Validation against public experimental datasets is a roadmap item.
 - Calibration assumes the record starts relaxed.
 - Standard errors do not include uncertainty of fixed inputs or model-form error.
 - Dataset adapters: generic CSV, NASA PCoE and McMaster (LG 18650HG2) only.
-- No state estimation, online updating, degradation, thermal or electrochemical models.
+- State estimation covers states and a current-sensor offset (EKF); there is no online
+  parameter or capacity estimation, and no degradation, thermal or electrochemical
+  models.
+- SOC estimation is accurate to about 1 % at 10–40 °C on the LG HG2 but 4–7 % at 0 °C
+  and below, where the model error is larger.
 - Experimental ECM validation so far covers one cell (LG 18650HG2) from −20 to 40 °C.
   With the best model at each temperature, median errors are 22–28 mV at 10–40 °C but
   61–83 mV at −10 and −20 °C.
@@ -348,7 +381,10 @@ Validation against public experimental datasets is a roadmap item.
    Next: charge-transfer dynamics (double-layer capacitance) or an SOC-dependent
    exchange current for the remaining −20 °C error, and better OCV/capacity under
    dynamic load (e.g. from GITT tests).
-3. **State estimation**: EKF/UKF for online SOC; recursive parameter estimation.
+3. **State estimation**: an EKF for SOC and the model states is done, with a noise
+   model for autocorrelated model error and an optional current-offset state. Next:
+   online capacity and resistance estimation (dual/joint EKF or recursive least
+   squares), a UKF.
 4. **Digital-twin functionality**: sequential ingestion, online recalibration,
    parameter history, persistent state and serialization, prediction uncertainty.
 5. **Thermal model**: lumped energy balance with irreversible and entropic heat and
@@ -369,6 +405,8 @@ Use only public, appropriately licensed or synthetic data.
 
 - G. L. Plett, *Battery Management Systems, Volume I: Battery Modeling*, Artech House, 2015.
   Equivalent-circuit modelling and discretization.
+- G. L. Plett, *Battery Management Systems, Volume II: Equivalent-Circuit Methods*,
+  Artech House, 2016. Kalman-filter state estimation for battery cells.
 - PyBaMM, Python Battery Mathematical Modelling: <https://pybamm.org>.
 
 ## License

@@ -44,6 +44,7 @@ Reference files are in `datasets/synthetic/` (see the README there).
 | Second RC branch and hysteresis | Two-branch step response and hysteresis under constant current match closed forms (both interpolations); hysteresis direction, rest invariance and bounds; initial-state validation; constant 2RC tables equal constant 2RC; exact recovery of all seven parameters (R0, R1, C1, R2, C2, M, γ) from noise-free data; structure inference from supplied symbols; scalar hysteresis in SOC-dependent fits; the initial hysteresis state matters in prediction |
 | Butler-Volmer charge transfer | Small-signal (RT/F·I0), Tafel and symmetry limits and temperature scaling of the overpotential; effective resistance falls with current; terminal voltage matches the closed form on irregular grids with varying temperature; temperature required; I0 interpolated in temperature; exact recovery of R0, R1, C1, M, γ, I0 from noise-free multi-amplitude pulses; scalar I0 in SOC-dependent fits; global Arrhenius fit recovers the I0 activation energy; `DigitalTwin` passes the measured temperature |
 | Concentration overpotential | Linear, symmetry, domain (NaN at \|x\| ≥ 1) and temperature-scaling properties; exact diffusion-state step response on irregular grids (both interpolations); state stays inside the current range; terminal voltage matches the closed form; NaN plus warning when the limiting current is sustained; temperature required; temperature interpolation; exact recovery of all eight parameters (R0, R1, C1, M, γ, I0, I<sub>lim</sub>, τ<sub>d</sub>); default I<sub>lim</sub> bound; SOC-dependent fit with scalar I<sub>lim</sub>/τ<sub>d</sub>; global Arrhenius fit recovers their activation energies |
+| State estimation (EKF) | Without measurements the filter mean reproduces the simulator to 1e-12 for constant, full (2RC, hysteresis, Butler-Volmer, concentration), SOC-table and temperature-dependent models in both interpolation modes; zero innovation from the exact initial state; measurement and prediction Jacobians match central differences; convergence from a 0.3 SOC error to < 1 % with a consistent NIS and > 95 % of errors within 3σ; a biased current sensor is corrected (error < 1/3 of Coulomb-counting drift); online `step` equals batch `run`; covariance symmetric positive semi-definite; hysteresis kept in [−1, 1]; missing voltages are predicted, not filled; SOC outside the OCV domain is counted; correlation time recovered from AR(1) residuals; current-offset state: Jacobians match central differences, after the first hour a 0.1 A offset is recovered within 0.02 A and inside 3σ and SOC stays within 0.5 %, no false offset on unbiased data, prior propagation without updates; `DigitalTwin` integration |
 | SOC-dependent parameters | Table validation and interpolation; constant tables reproduce constant parameters to 1e-14 V; local relaxation and ohmic step at different SOC; second-order convergence of the midpoint scheme; exact recovery of 30 table values from noise-free data; noisy recovery; smoothing reduces roughness; unexcited breakpoints flagged |
 | McMaster adapter and pseudo-OCV | `meas` struct parsing, file-name parsing, sign conversion, repeated-timestamp policy, symmetric-overpotential OCV recovery; real-file checks when data are present |
 | NASA adapter | Struct-array parsing, date vectors, sign conversion, NASA capacity convention, complex EIS fits, missing values, malformed files (synthetic format fixture); real-file regression tests when data are present |
@@ -134,5 +135,24 @@ held-out drive cycles ([results](datasets/lg_hg2.md)).
   are much worse at the extremes.
 - R0 follows an Arrhenius law (22 kJ/mol, R² = 0.94); R1, τ1 and the hysteresis
   parameters are not consistently identified across temperatures.
+
+### State estimation: LG 18650HG2 from −20 to 40 °C (done)
+
+An extended Kalman filter on the per-temperature models was run on held-out drive
+cycles ([protocol](datasets/lg_hg2.md#state-estimation-ekf),
+[results](state-estimation.md#validation-on-the-lg-18650hg2-20-to-40-c)). The noise model
+was fixed from 25 °C tuning-cycle residuals before any test cycle was used. SOC is
+compared with a Coulomb-counting reference.
+
+- Unknown initial SOC (31–35 % error, started under load): median SOC RMSE after
+  10 minutes is 0.60–1.42 % at 10–40 °C, with all errors within 3σ. At 0 °C and below it
+  is 4.2–7.2 %, and the uncertainty is understated.
+- Modelling the voltage error's correlation time improves accuracy 1.3–2.3× at 10–40 °C
+  over a white-noise filter and makes its uncertainty consistent.
+- A +0.1 A current-sensor offset: without an offset state 4–54 % of the
+  Coulomb-counting drift is removed (median per temperature). With one, the filter
+  attributes 0.098–0.099 A to the injected offset (median, relative to a control run
+  without it). The final SOC error then matches the control's, which is 1.0–2.1 % at
+  10–40 °C. The offset state costs accuracy when there is no offset to find.
 
 One cell has been validated so far.

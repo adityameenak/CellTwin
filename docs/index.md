@@ -6,9 +6,11 @@ validation, through equivalent-circuit simulation and parameter estimation with
 identifiability diagnostics, to prediction on independent data.
 
 !!! note "Status: v0.1.0"
-    In v0.1 CellTwin provides a **calibrated static model**. Parameters are estimated
-    offline and then used for prediction. Online state and parameter updating, the
-    defining feature of a digital twin, is on the [roadmap](roadmap.md).
+    In v0.1 CellTwin provides a **calibrated model whose states can be estimated
+    online**. Parameters are estimated offline and then held fixed; an extended Kalman
+    filter updates SOC and the other model states from new measurements. Online
+    parameter and capacity updating, which a full digital twin also needs, is on the
+    [roadmap](roadmap.md).
 
 ## Who is it for?
 
@@ -38,5 +40,6 @@ identifiability diagnostics, to prediction on independent data.
 - [Data format](data-format.md): schema, import, validation, preprocessing.
 - [Model theory](theory.md): equations, parameters, discretization, assumptions.
 - [Parameter estimation](parameter-estimation.md): method, uncertainty, identifiability.
+- [State estimation](state-estimation.md): extended Kalman filter for SOC and model states.
 - [Scientific validation](validation.md): what has been verified and how.
 - [API reference](api.md).
