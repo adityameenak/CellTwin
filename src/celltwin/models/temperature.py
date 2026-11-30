@@ -69,6 +69,7 @@ class TemperatureValues:
     c2_farad: NDArray[np.float64] | None
     hysteresis_v: NDArray[np.float64] | None
     hysteresis_rate: NDArray[np.float64] | None
+    exchange_current_a: NDArray[np.float64] | None = None
 
 
 def _structure(parameters: CircuitParameters) -> tuple[Any, ...]:
@@ -77,7 +78,13 @@ def _structure(parameters: CircuitParameters) -> tuple[Any, ...]:
         if isinstance(parameters, SOCDependentParameters)
         else None
     )
-    return (type(parameters).__name__, parameters.n_rc, parameters.has_hysteresis, breakpoints)
+    return (
+        type(parameters).__name__,
+        parameters.n_rc,
+        parameters.has_hysteresis,
+        parameters.has_charge_transfer,
+        breakpoints,
+    )
 
 
 class TemperatureDependentParameters:
@@ -135,6 +142,16 @@ class TemperatureDependentParameters:
     def has_hysteresis(self) -> bool:
         """True if the hysteresis model is active."""
         return self.parameter_sets[0].has_hysteresis
+
+    @property
+    def has_charge_transfer(self) -> bool:
+        """True if the Butler-Volmer charge-transfer term is active."""
+        return self.parameter_sets[0].has_charge_transfer
+
+    @property
+    def needs_temperature(self) -> bool:
+        """Always True: temperature-dependent parameters follow the cell temperature."""
+        return True
 
     @property
     def symbols(self) -> tuple[str, ...]:
@@ -200,6 +217,7 @@ class TemperatureDependentParameters:
             c2_farad=combine(lambda i: per_set[i].c2_farad),
             hysteresis_v=combine(scalar("hysteresis_v")),
             hysteresis_rate=combine(scalar("hysteresis_rate")),
+            exchange_current_a=combine(scalar("exchange_current_a")),
         )
 
     def at_temperature(self, temperature_c: float) -> CircuitParameters:
@@ -223,6 +241,11 @@ class TemperatureDependentParameters:
                 hysteresis_rate=(
                     None if values.hysteresis_rate is None else float(values.hysteresis_rate[0])
                 ),
+                exchange_current_a=(
+                    None
+                    if values.exchange_current_a is None
+                    else float(values.exchange_current_a[0])
+                ),
             )
         values = self.evaluate(np.zeros(1), np.full(1, temperature_c))
 
@@ -238,6 +261,7 @@ class TemperatureDependentParameters:
             c2_farad=one(values.c2_farad),
             hysteresis_v=one(values.hysteresis_v),
             hysteresis_rate=one(values.hysteresis_rate),
+            exchange_current_a=one(values.exchange_current_a),
         )
 
     def without(self, temperature_c: float) -> TemperatureDependentParameters:

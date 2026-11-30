@@ -234,8 +234,9 @@ def fit_thevenin_arrhenius(
     records
         Calibration tests, typically one pulse test per temperature.
     parameters
-        Model structure: symbols among ``("R0", "R1", "C1", "R2", "C2", "M", "GAMMA")``;
-        ``R0``, ``R1`` and ``C1`` are required, R2/C2 and M/GAMMA come in pairs.
+        Model structure: symbols among ``("R0", "R1", "C1", "R2", "C2", "M", "GAMMA",
+        "I0")``; ``R0``, ``R1`` and ``C1`` are required, R2/C2 and M/GAMMA come in pairs.
+        With ``I0`` the Butler-Volmer term uses each sample's measured temperature.
     soc_breakpoints
         If given, R0 is tabulated over SOC (shape shared across temperature).
     constant_in_temperature
@@ -272,6 +273,7 @@ def fit_thevenin_arrhenius(
     from celltwin.models.electrical import (
         SOCDependentParameters,
         TheveninParameters,
+        charge_transfer_overpotential,
         integrate_hysteresis,
         integrate_polarization,
         integrate_soc_change,
@@ -279,7 +281,7 @@ def fit_thevenin_arrhenius(
     from celltwin.models.temperature import TemperatureDependentParameters
 
     symbols = tuple(parameters)
-    allowed = ("R0", "R1", "C1", "R2", "C2", "M", "GAMMA")
+    allowed = ("R0", "R1", "C1", "R2", "C2", "M", "GAMMA", "I0")
     if not {"R0", "R1", "C1"} <= set(symbols) or any(s not in allowed for s in symbols):
         raise ParameterError(
             f"parameters must include R0, R1, C1 and only symbols from {allowed}."
@@ -291,7 +293,7 @@ def fit_thevenin_arrhenius(
     records = list(records)
     if len(records) < 2:
         raise ParameterError("At least two calibration records are required.")
-    has_rc2, has_h = "R2" in symbols, "M" in symbols
+    has_rc2, has_h, has_ct = "R2" in symbols, "M" in symbols, "I0" in symbols
     breakpoints = None if soc_breakpoints is None else np.asarray(soc_breakpoints, dtype=float)
     if reference_temperature_c is None:
         inverse_means = [
@@ -329,6 +331,7 @@ def fit_thevenin_arrhenius(
                 "x_mid": 1.0 / (0.5 * (temperature[:-1] + temperature[1:]) + KELVIN_OFFSET)
                 - t_ref_inverse,
                 "ocv": record.ocv_curve(soc),
+                "temperature": temperature,
                 "record": record,
                 "mean_temperature": float(np.mean(temperature)),
             }
@@ -352,6 +355,7 @@ def fit_thevenin_arrhenius(
                         initial_soc=r.initial_soc,
                         initial_hysteresis=r.initial_hysteresis,
                         current_interpolation=current_interpolation,  # type: ignore[arg-type]
+                        temperature_c=r.data.temperature_c,
                     ).parameters
                 )
             temps.append(item["mean_temperature"])
@@ -467,6 +471,12 @@ def fit_thevenin_arrhenius(
                 current_interpolation,  # type: ignore[arg-type]
             )
             model = model + refs["M"] * factor(energies["M"], item["x"]) * state
+        if has_ct:
+            model = model - charge_transfer_overpotential(
+                item["current"],
+                refs["I0"] * factor(energies["I0"], item["x"]),
+                item["temperature"],
+            )
         return model
 
     def residuals(x: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -513,6 +523,7 @@ def fit_thevenin_arrhenius(
             "capacity_ah": capacity,
             "hysteresis_v": float(scaled["M"]) if has_h else None,
             "hysteresis_rate": float(scaled["GAMMA"]) if has_h else None,
+            "exchange_current_a": float(scaled["I0"]) if has_ct else None,
         }
         if breakpoints is not None:
             return SOCDependentParameters(

@@ -157,9 +157,9 @@ fractionally above 1, where the OCV is undefined and is not extrapolated.
 - After each cycle the model relaxes 50–60 mV above the measured voltage (US06).
   Hysteresis and slow diffusion are missing from the model.
 
-### Model structure: SOC tables, hysteresis and a second RC branch
+### Model structure: SOC tables, hysteresis, a second RC branch, Butler-Volmer
 
-Eight candidate models were fitted on the same HPPC test, starting from the
+Ten candidate models were fitted on the same HPPC test, starting from the
 constant-parameter fit where relevant. SOC tables use breakpoints at SOC 0, 0.05, 0.1,
 0.2, …, 1.0. Every test starts after a full CC-CV charge, so the initial hysteresis
 state is +1. The candidate with the lowest median RMSE on four **tuning** cycles
@@ -176,6 +176,8 @@ state is +1. The candidate with the lowest median RMSE on four **tuning** cycles
 | **1RC + hysteresis, R0 table** (selected) | 19.6 mV | 9 | **27.5 mV** | 12.7 mV | 57.1 mV | R1 27.9 mΩ, τ1 46 s, M 22.0 mV, γ 3.3 |
 | 2RC | 24.4 mV | 4 | 53.0 mV | 50.3 mV | 54.3 mV | R1 5.1 mΩ, τ1 6 s, R2 60.9 mΩ, τ2 164 s |
 | 2RC + hysteresis | 20.8 mV | 6 | 37.9 mV | 32.7 mV | 51.7 mV | R2 43.4 mΩ, τ2 123 s, M 21.8 mV, γ 3.0 |
+| 1RC + hysteresis + Butler-Volmer | 21.3 mV | 5 | 29.7 mV | 17.8 mV | 57.5 mV | R0 16.7 mΩ, R1 29.9 mΩ, τ1 50 s, M 22.0 mV, γ 3.2, I0 3.71 A |
+| 1RC + hysteresis + Butler-Volmer, R0 table | 19.7 mV | 12 | 28.3 mV | 15.7 mV | 56.3 mV | as above, R0 tabulated |
 
 Test cycles (not used for calibration or selection):
 
@@ -225,6 +227,16 @@ only; selection never uses them.
   residual. It settles on a large, slow branch (R2 43–61 mΩ, τ2 120–160 s). That
   branch is constrained mainly by the long low-current discharge steps and relaxations
   of the HPPC test, and it over-predicts the voltage drop on high-power drive cycles.
+- **A Butler-Volmer charge-transfer term** (see [Model theory](../theory.md)) is not
+  selected at 25 °C. It moves part of the instantaneous resistance into a
+  current-dependent term: R0 falls from 21.8 to 16.7 mΩ, and I0 = 3.71 A corresponds
+  to a small-signal charge-transfer resistance RT/(F·I0) of 6.9 mΩ. The HPPC residual
+  barely changes (21.5 → 21.3 mV without R0 table, 19.6 → 19.7 mV with it), and the
+  tuning median gets slightly worse (27.5 → 28.3 mV). For information only, the test
+  median is 28.3 mV (selected: 27.5 mV): slightly lower below SOC 0.2 (62.1 vs
+  64.4 mV) but higher above it (13.9 vs 11.8 mV). At 25 °C the voltage-current
+  relation of this cell is close enough to linear that the extra term does not pay
+  off. It does at low temperature (next section).
 
 ![SOC-dependent 1RC parameters](../images/lg_hg2_soc_parameters.png)
 
@@ -244,14 +256,16 @@ dynamics.
 ### Next steps indicated by these results
 
 - **Current-dependent (non-linear) resistance**: the US06 residual still oscillates
-  with the high-current segments.
+  with the high-current segments. A Butler-Volmer term was added later and does not
+  help at 25 °C (above); see the next section for low temperatures.
 - **OCV and capacity under dynamic load**: the drive-cycle diagnostic points to a
   systematic OCV-slope or capacity mismatch, especially below 20 % SOC.
 - **Temperature**: see the next section.
 
 ## Results from −20 to 40 °C (temperature-dependent parameters)
 
-Produced by `python examples/lg_hg2_temperature.py` (about 4 minutes).
+Produced by `python examples/lg_hg2_temperature.py` (about 6.5 minutes; `--skip-loto`
+skips the leave-one-temperature-out fits).
 
 ### Characterization and calibration per temperature
 
@@ -260,14 +274,18 @@ to the isothermal discharge part of each HPPC test. Each calibration uses that
 temperature's C/20 pseudo-OCV and capacity. The calibration temperature is the mean
 measured cell temperature.
 
-| Folder | Cell temperature | C/20 capacity | HPPC fit RMSE | Test cycles |
-|---|---|---|---|---|
-| `n20degC` | −19.6 °C | 2.492 Ah | 32.1 mV | 12 |
-| `n10degC` | −10.2 °C | 2.561 Ah | 32.6 mV | 12 |
-| `0degC` | −0.4 °C | 2.596 Ah | 24.3 mV | 11 |
-| `10degC` | 9.2 °C | 2.646 Ah | 31.0 mV | 10 |
-| `25degC` | 24.0 °C | 2.779 Ah | 19.6 mV | 7 |
-| `40degC` | 38.6 °C | 2.687 Ah | 21.2 mV | 7 |
+| Folder | Cell temperature | C/20 capacity | HPPC fit RMSE | with Butler-Volmer | Test cycles |
+|---|---|---|---|---|---|
+| `n20degC` | −19.6 °C | 2.492 Ah | 32.1 mV | 25.3 mV | 12 |
+| `n10degC` | −10.2 °C | 2.561 Ah | 32.6 mV | 29.7 mV | 12 |
+| `0degC` | −0.4 °C | 2.596 Ah | 24.3 mV | 23.8 mV | 11 |
+| `10degC` | 9.2 °C | 2.646 Ah | 31.0 mV | 30.9 mV | 10 |
+| `25degC` | 24.0 °C | 2.779 Ah | 19.6 mV | 19.7 mV | 7 |
+| `40degC` | 38.6 °C | 2.687 Ah | 21.2 mV | 21.2 mV | 7 |
+
+The "with Butler-Volmer" column is the same structure plus the charge-transfer term
+(one scalar I0 per temperature, see [Model theory](../theory.md)). It lowers the
+calibration residual substantially only at −20 and −10 °C.
 
 | Parameter | −19.6 °C | −10.2 °C | −0.4 °C | 9.2 °C | 24.0 °C | 38.6 °C | Arrhenius Ea | R² |
 |---|---|---|---|---|---|---|---|---|
@@ -276,6 +294,7 @@ measured cell temperature.
 | τ1 [s] | 194 | 30.4 | 29.2 | 55.3 | 45.9 | 43.6 | 9 kJ/mol | 0.18 |
 | M [mV] | 17.4 | 26.5 | 24.7 | 35.7 | 22.0 | 26.6 | −3 kJ/mol | 0.16 |
 | γ [–] | 176 | 70.3 | 54.0 | 3.62 | 3.28 | 3.54 | 50 kJ/mol | 0.83 |
+| I0 (Butler-Volmer model) [A] | 0.150 | 0.453 | 1.53 | 2.93 | 3.71 | 6.19 | −41 kJ/mol | 0.91 |
 
 R0 follows an Arrhenius trend (22 kJ/mol, R² = 0.94), rising about sevenfold from
 38.6 °C to −19.6 °C. The other parameters do not follow one consistent trend.
@@ -286,6 +305,13 @@ R0 follows an Arrhenius trend (22 kJ/mol, R² = 0.94), rising about sevenfold fr
 Each HPPC test alone does not determine R1, τ1 and the hysteresis parameters
 consistently. Pooling information across temperatures is therefore attractive, which
 motivates the global fit below.
+
+The exchange current I0 rises about fortyfold from −19.6 to 38.6 °C and follows an
+Arrhenius trend (−41 kJ/mol, i.e. growing with temperature; R² = 0.91). Its
+small-signal charge-transfer resistance RT/(F·I0) is therefore about 146 mΩ at
+−19.6 °C against 4.3 mΩ at 38.6 °C. This is consistent with thermally activated
+charge transfer dominating the cold-temperature resistance, but the evidence is
+indirect: I0 is a lumped fit parameter, not an independent measurement.
 
 ![Parameters versus temperature](../images/lg_hg2_temperature_arrhenius.png)
 
@@ -304,9 +330,24 @@ Calibration RMSE per record: 39.9, 35.7, 27.6, 33.6, 23.7 and 29.5 mV (−20 to 
 These are higher than the independent per-temperature fits, as expected for a
 constrained model.
 
+**With the Butler-Volmer term** (one more reference value and activation energy, for
+I0) the global fit took 17 s:
+
+| Parameter | R0 | R1 | C1 | M | γ | I0 |
+|---|---|---|---|---|---|---|
+| E<sub>a</sub> [kJ/mol] | 32.2 | 26.5 | 0.7 | −4.0 | 16.5 | −20.5 |
+
+Calibration RMSE per record: 31.0, 31.6, 26.8, 34.3, 22.5 and 27.4 mV, lower than
+without the term at every temperature except 10 °C (34.3 vs 33.6 mV). The activation
+energy of I0 in the joint fit (−20.5 kJ/mol) is about half that of the per-temperature
+values (−41 kJ/mol), and the C1 activation energy drops from 22.8 to 0.7 kJ/mol. The
+lumped parameters trade off against each other, so these energies should not be read
+as material properties.
+
 ### Prediction of drive cycles not used for calibration
 
-Six models were evaluated on the same test cycles. Every model used the test
+Six models were evaluated on the same test cycles, and B, C, E and F again with the
+Butler-Volmer term (B+BV, C+BV, E+BV, F+BV). Every model used the test
 temperature's C/20 OCV and capacity, initial SOC 1 and initial hysteresis +1. No model
 was selected using these results, so the table is a comparison, not an unbiased error
 estimate for a "best" model chosen from it.
@@ -319,12 +360,18 @@ estimate for a "best" model chosen from it.
 | D: C without the test temperature's calibration | 223.9 | 74.1 | 40.9 | 42.9 | 32.2 | 46.0 |
 | E: global Arrhenius fit | 113.1 | 77.6 | 41.9 | 38.6 | 30.3 | 33.6 |
 | F: E without the test temperature's HPPC test | 184.4 | 92.1 | 35.1 | 51.3 | 31.4 | 39.7 |
+| B+BV | 115.6 | 81.3 | 49.5 | 29.1 | 28.3 | 22.0 |
+| C+BV | 91.8 | 84.6 | 47.8 | 28.1 | 28.1 | 22.2 |
+| E+BV: global Arrhenius fit with Butler-Volmer | 82.7 | 62.0 | 40.0 | 35.5 | 25.3 | 25.6 |
+| F+BV | 168.2 | 63.9 | 45.3 | 37.4 | 25.7 | 39.2 |
 
 | US06 RMSE [mV] | −20 °C | −10 °C | 0 °C | 10 °C | 25 °C | 40 °C |
 |---|---|---|---|---|---|---|
 | A | 397.0 | 246.1 | 138.6 | 69.3 | 25.6 | 43.0 |
 | C | 137.5 | 129.1 | 72.0 | 38.8 | 24.8 | 26.5 |
 | E | 121.4 | 100.3 | 62.5 | 54.5 | 35.0 | 49.8 |
+| C+BV | 134.6 | 114.3 | 63.6 | 41.7 | 28.8 | 28.3 |
+| E+BV | 119.4 | 101.0 | 65.5 | 51.3 | 24.4 | 32.7 |
 
 ![Prediction error versus temperature](../images/lg_hg2_temperature_rmse.png)
 
@@ -350,18 +397,42 @@ estimate for a "best" model chosen from it.
   temperatures with 31–92 mV. The extremes require extrapolation and are much worse:
   184–224 mV at −20 °C and 40–46 mV at 40 °C. At the extremes, Arrhenius extrapolation
   (F) does better than holding the nearest calibration (D).
-- **Cold operation remains the main weakness.** Even the best model in each column
-  has 74–86 mV at −10 and −20 °C, against 22–28 mV at 10 °C and above. At −20 °C the
-  residual on US06 spikes to about ±500 mV during the high-current segments (figure
-  below). That is consistent with the strongly non-linear, current-dependent kinetics
-  expected at low temperature, which a linear RC model cannot represent.
+- **Cold operation remains the main weakness.** Without the Butler-Volmer term the
+  best model in each column has 74–86 mV at −10 and −20 °C, against 22–28 mV at 10 °C
+  and above. At −20 °C the residual on US06 spikes to about ±500 mV during the
+  high-current segments (figure below, model C without the term).
+
+**Effect of the Butler-Volmer term.**
+
+- **It helps at 0 °C and below.** For own-temperature calibrations (B → B+BV) the
+  median falls by 29 %, 16 % and 13 % at −20, −10 and 0 °C. For the global Arrhenius
+  fit (E → E+BV) it falls from 113.1 to 82.7 mV at −20 °C and from 77.6 to 62.0 mV at
+  −10 °C.
+- **The global fit benefits most.** E+BV is lower than E at all six temperatures. It
+  has the lowest median of all ten models at −20, −10 and 25 °C, and is within 5 mV
+  of the lowest at 0 °C (F: 35.1 mV).
+- **It is neutral or slightly worse at 10 °C and above** for the per-temperature
+  models (B, C: within ±1.6 mV), consistent with I0 being large there and the
+  voltage-current relation nearly linear. The 25 °C structure selection reached the
+  same conclusion (previous section).
+- **Unseen temperatures.** Leave-one-temperature-out with the term (F+BV) is lower
+  than F at −20, −10, 10 and 25 °C (e.g. 92.1 → 63.9 mV at −10 °C), higher at 0 °C
+  (35.1 → 45.3 mV), and similar at 40 °C.
+- **US06 at −20 °C** improves less than the medians suggest (C: 137.5 → 134.6 mV; E:
+  121.4 → 119.4 mV). The largest cold residuals remain. A symmetric charge-transfer
+  term with a scalar I0 is not enough to explain them; candidate causes include
+  concentration (diffusion) overpotential and the OCV and capacity used under dynamic
+  load at low temperature.
+- No model was selected on these test results; the comparison indicates which
+  structures are worth carrying forward, not an unbiased error for a chosen model.
 
 ![US06 at -20 °C, model C](../images/lg_hg2_temperature_us06_n20.png)
 
 ### Next steps indicated by these results
 
-- **Current-dependent (Butler–Volmer-type) resistance**, most needed at low
-  temperature.
+- **Current-dependent resistance beyond charge transfer**: the Butler-Volmer term
+  (done) helps at low temperature but leaves the largest −20 °C US06 residuals; a
+  concentration-overpotential or SOC-dependent I0 term is the next candidate.
 - **Smoother temperature dependence for the dynamic parameters**: for example,
   Arrhenius laws for resistances combined with SOC tables, or regularization across
   temperature instead of independent fits.

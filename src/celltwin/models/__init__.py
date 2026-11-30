@@ -1,6 +1,7 @@
 """Battery models: open-circuit voltage curves and equivalent-circuit models."""
 
 from celltwin.models.electrical import (
+    CHARGE_TRANSFER_SYMBOLS,
     CIRCUIT_SYMBOLS,
     HYSTERESIS_SYMBOLS,
     CircuitParameters,
@@ -11,6 +12,7 @@ from celltwin.models.electrical import (
     SOCDependentParameters,
     TheveninModel,
     TheveninParameters,
+    charge_transfer_overpotential,
 )
 from celltwin.models.ocv import OCVCurve
 from celltwin.models.temperature import (
@@ -20,6 +22,7 @@ from celltwin.models.temperature import (
 )
 
 __all__ = [
+    "CHARGE_TRANSFER_SYMBOLS",
     "CIRCUIT_SYMBOLS",
     "GAS_CONSTANT",
     "HYSTERESIS_SYMBOLS",
@@ -34,4 +37,5 @@ __all__ = [
     "TemperatureValues",
     "TheveninModel",
     "TheveninParameters",
+    "charge_transfer_overpotential",
 ]

@@ -185,8 +185,8 @@ Further detail: [`docs/theory.md`](docs/theory.md),
 | Data | CSV/DataFrame import, configurable column mapping, unit conversion (time, current, voltage, capacity, temperature, absolute timestamps), sign-convention conversion, validation report (missing values, duplicates, non-monotonic time, gaps, implausible ranges), standardized `CyclingData` representation |
 | Dataset adapters | LG 18650HG2 / McMaster format (`.mat`): C/20, HPPC and drive-cycle tests as `CyclingData`, with documented handling of repeated timestamps ([docs](docs/datasets/lg_hg2.md)). NASA PCoE Li-ion Battery Data Set (`.mat`): charge/discharge operations as `CyclingData`, capacity and EIS (Re, Rct) summaries. Raw data are downloaded by the user, never redistributed ([docs](docs/datasets/nasa.md)) |
 | Preprocessing | Charge/discharge/rest identification, step labelling, Coulomb counting (trapezoid / zero-order hold), charge and discharge throughput, capacity to a voltage cut-off, per-cycle capacity, energy, Coulombic and energy efficiency |
-| Models | Thevenin ECM with one or two RC branches and optional one-state hysteresis; constant, SOC-dependent (look-up table) or temperature-dependent (piecewise-Arrhenius, scheduled on measured cell temperature) parameters; user-supplied OCV-SOC curve (PCHIP or linear), exact solver for irregular sampling, voltage/SOC operating limits with warn/stop/raise behaviour |
-| Estimation | Pseudo-OCV extraction from low-rate (C/20) discharge/charge tests. R0, R1, C1, R2, C2, hysteresis magnitude and rate, and initial SOC by bounded least squares; SOC-dependent tables with optional smoothness penalty; Arrhenius analysis and a global Arrhenius fit across temperatures; standard errors, correlations, identifiability warnings; RMSE, MAE, max error, bias |
+| Models | Thevenin ECM with one or two RC branches, optional one-state hysteresis and an optional Butler-Volmer charge-transfer overpotential (current-dependent resistance); constant, SOC-dependent (look-up table) or temperature-dependent (piecewise-Arrhenius, scheduled on measured cell temperature) parameters; user-supplied OCV-SOC curve (PCHIP or linear), exact solver for irregular sampling, voltage/SOC operating limits with warn/stop/raise behaviour |
+| Estimation | Pseudo-OCV extraction from low-rate (C/20) discharge/charge tests. R0, R1, C1, R2, C2, hysteresis magnitude and rate, exchange current I0, and initial SOC by bounded least squares; SOC-dependent tables with optional smoothness penalty; Arrhenius analysis and a global Arrhenius fit across temperatures; standard errors, correlations, identifiability warnings; RMSE, MAE, max error, bias |
 | Validation | Separate evaluation datasets with automatic detection of calibration-data reuse and temperature mismatch |
 | Visualization | Voltage/current/temperature vs time, SOC, model states, measured vs simulated voltage with residuals, residual histograms, capacity vs cycle, OCV vs SOC |
 | Synthetic data | Reproducible, clearly labelled HPPC-style, dynamic and constant-current datasets from known parameters |
@@ -237,8 +237,9 @@ University, CC BY 4.0):
 |---|---|---|---|---|---|
 | CellTwin 1RC, constant parameters | 18.3 mV | 22.3 mV | 14.7 mV | 66.2 mV | 34.0 mV |
 
-**Model structure.** Eight candidate models were fitted on the same HPPC test:
-SOC-dependent tables, one-state hysteresis and a second RC branch. One was selected on
+**Model structure.** Ten candidate models were fitted on the same HPPC test:
+SOC-dependent tables, one-state hysteresis, a second RC branch and a Butler-Volmer
+charge-transfer term. One was selected on
 four tuning cycles (Mixed1–4) and reported on the other seven, so selection never sees
 the test data.
 
@@ -251,7 +252,8 @@ The selected model improves all seven test cycles, cutting the error above 20 % 
 and on US06 by almost 40 %. Hysteresis gives most of the gain; its fitted magnitude
 (22 mV) matches the measured C/20 charge/discharge gap. A second RC branch fits the
 calibration data better but predicts worse, and full R1/C1 tables do worse on the
-tuning cycles and at low SOC. When calibrated on a
+tuning cycles and at low SOC. A Butler-Volmer charge-transfer term is not selected at
+25 °C (tuning median 28.3 vs 27.5 mV). When calibrated on a
 drive cycle instead, a second branch becomes a non-physical correction of the OCV
 slope (time constant ≈ 41 h), so it is reported only as a diagnostic.
 
@@ -271,6 +273,7 @@ cycles not used for calibration ([details](docs/datasets/lg_hg2.md)):
 | 25 °C parameters everywhere | 333.9 | 195.5 | 99.3 | 53.4 | 27.5 | 25.9 |
 | Per-temperature calibrations, scheduled on measured cell temperature | 85.6 | 103.0 | 55.6 | 27.9 | 26.5 | 22.4 |
 | Global Arrhenius fit (all six temperatures jointly) | 113.1 | 77.6 | 41.9 | 38.6 | 30.3 | 33.6 |
+| Global Arrhenius fit with Butler-Volmer charge transfer | 82.7 | 62.0 | 40.0 | 35.5 | 25.3 | 25.6 |
 
 - **Temperature dependence is essential.** Errors at −20 °C fall from 334 mV to
   86–113 mV.
@@ -279,8 +282,12 @@ cycles not used for calibration ([details](docs/datasets/lg_hg2.md)):
 - **R0 follows an Arrhenius law** (22 kJ/mol). The other parameters are less
   consistent across temperature.
 - **Leaving a temperature out** predicts interior temperatures with 31–92 mV.
-- **Cold operation (≤ −10 °C) remains the main weakness**, consistent with
-  current-dependent kinetics that a linear RC model lacks.
+- **Current-dependent resistance helps when cold.** A Butler-Volmer charge-transfer
+  term lowers the global fit's error at every temperature (−20 °C: 113 → 83 mV). For
+  per-temperature calibrations it helps at 0 °C and below and is neutral above. The
+  fitted exchange current rises about fortyfold from −20 to 40 °C.
+- **Cold operation (≤ −10 °C) remains the main weakness**: 62–83 mV at best, and the
+  largest US06 residuals at −20 °C are barely reduced by the charge-transfer term.
 
 ### Data pipeline on experimental data: NASA PCoE Battery Data Set
 
@@ -310,7 +317,8 @@ Validation against public experimental datasets is a roadmap item.
 ## Current limitations
 
 - One or two RC branches; parameters may depend on SOC and temperature but not on
-  current or age.
+  age. Current dependence is limited to a symmetric Butler-Volmer term with a scalar
+  exchange current (no concentration overpotential).
 - Temperature is a measured input; there is no thermal model to predict it.
 - Capacity and OCV must be known from separate tests.
 - Calibration assumes the record starts relaxed.
@@ -319,7 +327,7 @@ Validation against public experimental datasets is a roadmap item.
 - No state estimation, online updating, degradation, thermal or electrochemical models.
 - Experimental ECM validation so far covers one cell (LG 18650HG2) from −20 to 40 °C.
   With the best model at each temperature, median errors are 22–28 mV at 10–40 °C but
-  74–86 mV at −10 and −20 °C.
+  62–83 mV at −10 and −20 °C.
 
 ## Roadmap
 
@@ -329,8 +337,10 @@ Validation against public experimental datasets is a roadmap item.
 2. **Richer ECMs**, prioritized by the LG HG2 results. SOC-dependent parameters, a
    second RC branch and one-state hysteresis are done; hysteresis plus R0(SOC) gave the
    best prediction. Temperature-dependent parameters (per-temperature and global
-   Arrhenius) are done. Next: current-dependent resistance, most needed at low
-   temperature, and better OCV/capacity under dynamic load (e.g. from GITT tests).
+   Arrhenius) are done, as is a Butler-Volmer charge-transfer term (helps at low
+   temperature). Next: concentration overpotential or an SOC-dependent exchange current
+   for the remaining cold-temperature error, and better OCV/capacity under dynamic load
+   (e.g. from GITT tests).
 3. **State estimation**: EKF/UKF for online SOC; recursive parameter estimation.
 4. **Digital-twin functionality**: sequential ingestion, online recalibration,
    parameter history, persistent state and serialization, prediction uncertainty.

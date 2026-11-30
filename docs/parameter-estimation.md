@@ -134,6 +134,23 @@ scalars.
   slower than branch 2, CellTwin notes it. In SOC tables, crossing time constants
   indicate that the branches are not separately identifiable.
 
+## Current-dependent resistance
+
+Add `I0` to the estimated symbols of `fit_thevenin`, `fit_thevenin_soc_dependent` or
+`fit_thevenin_arrhenius` to include the Butler-Volmer charge-transfer term (see
+[Model theory](theory.md)). `I0` is a scalar, estimated in log space; the fit needs the
+measured cell temperature (`temperature_c`; `DigitalTwin.fit` passes the dataset's
+temperature column automatically). The default initial guess makes the small-signal
+charge-transfer resistance half the initial R0.
+
+- **Identifiability.** At a single current amplitude, the term is indistinguishable
+  from extra series resistance: R0 and I0 are then strongly correlated, and the
+  correlation diagnostics say so. Pulses at several amplitudes, in particular high
+  currents, are needed to separate them. A very large I0 (at its upper bound) means the
+  data show no measurable curvature of voltage versus current.
+- **Temperature.** Because I0 is thermally activated, the term matters most at low
+  temperature, where it is small and the curvature is large.
+
 ## Temperature dependence
 
 Two routes are available.
