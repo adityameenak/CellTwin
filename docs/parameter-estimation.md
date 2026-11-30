@@ -134,6 +134,40 @@ scalars.
   slower than branch 2, CellTwin notes it. In SOC tables, crossing time constants
   indicate that the branches are not separately identifiable.
 
+## Temperature dependence
+
+Two routes are available.
+
+**1. Per-temperature calibration plus interpolation.** Fit each temperature's
+calibration test separately (with `fit_thevenin` or `fit_thevenin_soc_dependent`) and
+combine the sets in `TemperatureDependentParameters`. Use the *measured cell
+temperature* (e.g. its mean during the calibration test) as each set's temperature.
+`fit_arrhenius(temperatures, values)` then estimates an apparent activation energy for
+any parameter by linear regression of \(\ln p\) on \(1/T\), and reports \(R^2\) and
+residuals so that non-Arrhenius behaviour is visible.
+
+**2. Global Arrhenius fit.** `fit_thevenin_arrhenius(records)` fits all calibration
+tests jointly.
+
+- Each parameter is \(p_\mathrm{ref}\exp[E_a/R\,(1/T - 1/T_\mathrm{ref})]\), evaluated
+  at the measured temperature of every sample.
+- Optionally R0 is an SOC table sharing one activation energy.
+- Each `CalibrationRecord` carries its own data, OCV curve, capacity and initial state.
+- This uses far fewer parameters than independent fits, enforces a smooth, physically
+  motivated temperature trend, and accounts for self-heating inside the calibration
+  tests.
+- The result is returned as `TemperatureDependentParameters` sampled on a temperature
+  grid; this is exact between grid points. Widen `temperature_grid_c` to allow
+  Arrhenius extrapolation beyond the calibrated range.
+- By default the reference temperature is the centroid of the records' temperatures in
+  \(1/T\). This weakens the statistical coupling between each reference value and its
+  activation energy without changing the fitted laws.
+
+The trade-off: a single Arrhenius law per parameter can be too rigid over a wide
+temperature range, especially for lumped parameters (hysteresis, capacitances) without
+an Arrhenius mechanism. Compare both routes on held-out data, including
+leave-one-temperature-out tests, as in `examples/lg_hg2_temperature.py`.
+
 ## Calibration vs validation
 
 `FitResult.metrics` measure **goodness of fit** on the calibration data. Predictive

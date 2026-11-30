@@ -169,9 +169,11 @@ not propagated. Predictive accuracy must be judged on separate validation data.
 
 ### Model assumptions
 
-Isothermal operation; constant parameters (no SOC, current, temperature or age
-dependence); one RC time constant; no OCV hysteresis; Coulombic efficiency of 1 in the
-SOC equation; and a calibration record that starts from a relaxed state ($V_p = 0$).
+Parameters are constant, tabulated over SOC, or calibrated at several temperatures
+and scheduled on the measured cell temperature; there is no dependence on current or
+age. There are one or two RC time constants, optional one-state hysteresis, and
+Coulombic efficiency of 1 in the SOC equation. The calibration record is assumed to
+start from a relaxed state ($V_p = 0$).
 
 Further detail: [`docs/theory.md`](docs/theory.md),
 [`docs/parameter-estimation.md`](docs/parameter-estimation.md).
@@ -183,8 +185,8 @@ Further detail: [`docs/theory.md`](docs/theory.md),
 | Data | CSV/DataFrame import, configurable column mapping, unit conversion (time, current, voltage, capacity, temperature, absolute timestamps), sign-convention conversion, validation report (missing values, duplicates, non-monotonic time, gaps, implausible ranges), standardized `CyclingData` representation |
 | Dataset adapters | LG 18650HG2 / McMaster format (`.mat`): C/20, HPPC and drive-cycle tests as `CyclingData`, with documented handling of repeated timestamps ([docs](docs/datasets/lg_hg2.md)). NASA PCoE Li-ion Battery Data Set (`.mat`): charge/discharge operations as `CyclingData`, capacity and EIS (Re, Rct) summaries. Raw data are downloaded by the user, never redistributed ([docs](docs/datasets/nasa.md)) |
 | Preprocessing | Charge/discharge/rest identification, step labelling, Coulomb counting (trapezoid / zero-order hold), charge and discharge throughput, capacity to a voltage cut-off, per-cycle capacity, energy, Coulombic and energy efficiency |
-| Models | Thevenin ECM with one or two RC branches and optional one-state hysteresis; constant or SOC-dependent (look-up table) circuit elements; user-supplied OCV-SOC curve (PCHIP or linear), exact solver for irregular sampling, voltage/SOC operating limits with warn/stop/raise behaviour |
-| Estimation | Pseudo-OCV extraction from low-rate (C/20) discharge/charge tests. R0, R1, C1, R2, C2, hysteresis magnitude and rate, and initial SOC by bounded least squares; SOC-dependent tables with optional smoothness penalty; standard errors, correlations, identifiability warnings; RMSE, MAE, max error, bias |
+| Models | Thevenin ECM with one or two RC branches and optional one-state hysteresis; constant, SOC-dependent (look-up table) or temperature-dependent (piecewise-Arrhenius, scheduled on measured cell temperature) parameters; user-supplied OCV-SOC curve (PCHIP or linear), exact solver for irregular sampling, voltage/SOC operating limits with warn/stop/raise behaviour |
+| Estimation | Pseudo-OCV extraction from low-rate (C/20) discharge/charge tests. R0, R1, C1, R2, C2, hysteresis magnitude and rate, and initial SOC by bounded least squares; SOC-dependent tables with optional smoothness penalty; Arrhenius analysis and a global Arrhenius fit across temperatures; standard errors, correlations, identifiability warnings; RMSE, MAE, max error, bias |
 | Validation | Separate evaluation datasets with automatic detection of calibration-data reuse and temperature mismatch |
 | Visualization | Voltage/current/temperature vs time, SOC, model states, measured vs simulated voltage with residuals, residual histograms, capacity vs cycle, OCV vs SOC |
 | Synthetic data | Reproducible, clearly labelled HPPC-style, dynamic and constant-current datasets from known parameters |
@@ -259,6 +261,27 @@ claims beyond this cell and temperature.
 
 ![LG HG2 validation RMSE](docs/images/lg_hg2_validation_rmse.png)
 
+### Temperature dependence: LG 18650HG2 from −20 to 40 °C
+
+The 25 °C structure was calibrated at all six temperatures and compared on drive
+cycles not used for calibration ([details](docs/datasets/lg_hg2.md)):
+
+| Median RMSE [mV] | −20 °C | −10 °C | 0 °C | 10 °C | 25 °C | 40 °C |
+|---|---|---|---|---|---|---|
+| 25 °C parameters everywhere | 333.9 | 195.5 | 99.3 | 53.4 | 27.5 | 25.9 |
+| Per-temperature calibrations, scheduled on measured cell temperature | 85.6 | 103.0 | 55.6 | 27.9 | 26.5 | 22.4 |
+| Global Arrhenius fit (all six temperatures jointly) | 113.1 | 77.6 | 41.9 | 38.6 | 30.3 | 33.6 |
+
+- **Temperature dependence is essential.** Errors at −20 °C fall from 334 mV to
+  86–113 mV.
+- **Scheduling on the measured cell temperature captures self-heating.** It nearly
+  halves the −20 °C error compared with a fixed calibration.
+- **R0 follows an Arrhenius law** (22 kJ/mol). The other parameters are less
+  consistent across temperature.
+- **Leaving a temperature out** predicts interior temperatures with 31–92 mV.
+- **Cold operation (≤ −10 °C) remains the main weakness**, consistent with
+  current-dependent kinetics that a linear RC model lacks.
+
 ### Data pipeline on experimental data: NASA PCoE Battery Data Set
 
 The data pipeline has been checked against real cycling data from the
@@ -286,28 +309,28 @@ Validation against public experimental datasets is a roadmap item.
 
 ## Current limitations
 
-- One or two RC branches; circuit elements may depend on SOC but not on temperature,
-  current or age; hysteresis has constant magnitude and rate.
-- Isothermal; temperature is recorded and checked but not modelled.
+- One or two RC branches; parameters may depend on SOC and temperature but not on
+  current or age.
+- Temperature is a measured input; there is no thermal model to predict it.
 - Capacity and OCV must be known from separate tests.
 - Calibration assumes the record starts relaxed.
 - Standard errors do not include uncertainty of fixed inputs or model-form error.
 - Dataset adapters: generic CSV, NASA PCoE and McMaster (LG 18650HG2) only.
 - No state estimation, online updating, degradation, thermal or electrochemical models.
-- Experimental ECM validation so far covers one cell (LG 18650HG2) at one temperature
-  (25 °C). Errors are about 12 mV RMS above 20 % SOC and up to ~65 mV below it
-  (selected model, median over test cycles).
+- Experimental ECM validation so far covers one cell (LG 18650HG2) from −20 to 40 °C.
+  With the best model at each temperature, median errors are 22–28 mV at 10–40 °C but
+  74–86 mV at −10 and −20 °C.
 
 ## Roadmap
 
 1. **Experimental validation and adapters**: done for the NASA PCoE data (data
-   pipeline) and for LG 18650HG2 at 25 °C (ECM). Next: the remaining five LG HG2
-   temperatures and a second cell (e.g. the Samsung INR21700 30T dataset in the same
-   format).
+   pipeline) and for LG 18650HG2 at all six temperatures (ECM). Next: a second cell
+   (e.g. the Samsung INR21700 30T dataset in the same format).
 2. **Richer ECMs**, prioritized by the LG HG2 results. SOC-dependent parameters, a
    second RC branch and one-state hysteresis are done; hysteresis plus R0(SOC) gave the
-   best prediction. Next: current-dependent resistance, temperature-dependent
-   parameters, and better OCV/capacity under dynamic load (e.g. from GITT tests).
+   best prediction. Temperature-dependent parameters (per-temperature and global
+   Arrhenius) are done. Next: current-dependent resistance, most needed at low
+   temperature, and better OCV/capacity under dynamic load (e.g. from GITT tests).
 3. **State estimation**: EKF/UKF for online SOC; recursive parameter estimation.
 4. **Digital-twin functionality**: sequential ingestion, online recalibration,
    parameter history, persistent state and serialization, prediction uncertainty.

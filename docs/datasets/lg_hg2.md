@@ -20,10 +20,21 @@ CellTwin does not redistribute the files.
 
 ## Download
 
-On the dataset page, download the contents of the `25degC` folder (72 files,
-156.5 MB: one `.mat` and one `.csv` per test) into
-`datasets/external/kollmeyer_lg_hg2/25degC/`. That location is git-ignored. Only the
-`.mat` files are used. The whole dataset is about 0.76 GB.
+On the dataset page, download each temperature folder into
+`datasets/external/kollmeyer_lg_hg2/<folder>/` (git-ignored). Only the `.mat` files
+are used.
+
+| Folder | Files | Size |
+|---|---|---|
+| `n20degC` | 70 | 95.1 MB |
+| `n10degC` | 76 | 128.2 MB |
+| `0degC` | 63 | 130.3 MB |
+| `10degC` | 64 | 142.0 MB |
+| `25degC` | 72 | 156.5 MB |
+| `40degC` | 69 | 104.7 MB |
+
+The 25 °C folder alone is enough for `examples/lg_hg2_validation.py`;
+`examples/lg_hg2_temperature.py` needs all six (about 0.76 GB).
 
 ## Usage
 
@@ -58,6 +69,11 @@ the cell (`10-25-18_07.39 549_HPPC_25degC_LGHG2.mat`).
 | HPPC discharge pulses near empty | Shortened to 6 s or omitted (sets 9–11) | As above |
 | `Wh` in the HPPC file | Stored as `uint8` | Not imported |
 | `Charge16` | Contains a 0.000 V sample | Not used |
+| HPPC at temperatures other than 25 °C | The file continues after the last pulse set with a warm-up to about 24 °C and a recharge | The temperature example keeps only the isothermal discharge part |
+| 10 °C `LA92` | Missing current values and invalid timestamps; fails validation | Excluded |
+| `Mixed3` at 0 °C and 10 °C | No file | — |
+| 40 °C `Mixed4`–`Mixed8` (run 562) | 0.2–0.4 h runs delivering 0.19 Ah at about 23 °C, despite the file names | Excluded (start temperature differs from the calibration temperature) |
+| −20 °C drive cycles | Current limited to about 6 A; runs end after about 1.6 Ah | Used as recorded |
 
 ## Results at 25 °C
 
@@ -231,5 +247,123 @@ dynamics.
   with the high-current segments.
 - **OCV and capacity under dynamic load**: the drive-cycle diagnostic points to a
   systematic OCV-slope or capacity mismatch, especially below 20 % SOC.
-- **Temperature**: repeating the analysis at the other five temperatures will show how
-  strongly the parameters depend on it.
+- **Temperature**: see the next section.
+
+## Results from −20 to 40 °C (temperature-dependent parameters)
+
+Produced by `python examples/lg_hg2_temperature.py` (about 4 minutes).
+
+### Characterization and calibration per temperature
+
+The structure selected at 25 °C (1RC + hysteresis + R0 tabulated over SOC) was fitted
+to the isothermal discharge part of each HPPC test. Each calibration uses that
+temperature's C/20 pseudo-OCV and capacity. The calibration temperature is the mean
+measured cell temperature.
+
+| Folder | Cell temperature | C/20 capacity | HPPC fit RMSE | Test cycles |
+|---|---|---|---|---|
+| `n20degC` | −19.6 °C | 2.492 Ah | 32.1 mV | 12 |
+| `n10degC` | −10.2 °C | 2.561 Ah | 32.6 mV | 12 |
+| `0degC` | −0.4 °C | 2.596 Ah | 24.3 mV | 11 |
+| `10degC` | 9.2 °C | 2.646 Ah | 31.0 mV | 10 |
+| `25degC` | 24.0 °C | 2.779 Ah | 19.6 mV | 7 |
+| `40degC` | 38.6 °C | 2.687 Ah | 21.2 mV | 7 |
+
+| Parameter | −19.6 °C | −10.2 °C | −0.4 °C | 9.2 °C | 24.0 °C | 38.6 °C | Arrhenius Ea | R² |
+|---|---|---|---|---|---|---|---|---|
+| R0, SOC 0.3–0.7 [mΩ] | 127 | 63.3 | 39.4 | 29.0 | 20.1 | 17.5 | 22 kJ/mol | 0.94 |
+| R1 [mΩ] | 191 | 37.9 | 25.9 | 39.4 | 27.9 | 22.4 | 18 kJ/mol | 0.57 |
+| τ1 [s] | 194 | 30.4 | 29.2 | 55.3 | 45.9 | 43.6 | 9 kJ/mol | 0.18 |
+| M [mV] | 17.4 | 26.5 | 24.7 | 35.7 | 22.0 | 26.6 | −3 kJ/mol | 0.16 |
+| γ [–] | 176 | 70.3 | 54.0 | 3.62 | 3.28 | 3.54 | 50 kJ/mol | 0.83 |
+
+R0 follows an Arrhenius trend (22 kJ/mol, R² = 0.94), rising about sevenfold from
+38.6 °C to −19.6 °C. The other parameters do not follow one consistent trend.
+- R1 and τ1 jump between neighbouring temperatures.
+- The hysteresis rate γ switches between two regimes: 54–176 at 0 °C and below, about
+  3.5 at 10 °C and above.
+
+Each HPPC test alone does not determine R1, τ1 and the hysteresis parameters
+consistently. Pooling information across temperatures is therefore attractive, which
+motivates the global fit below.
+
+![Parameters versus temperature](../images/lg_hg2_temperature_arrhenius.png)
+
+### Global Arrhenius fit
+
+`fit_thevenin_arrhenius` fitted all six HPPC tests jointly in 51 s. It used one
+reference value and one activation energy per parameter, an R0 SOC table with a shared
+activation energy, and parameters scheduled on each sample's measured temperature.
+The reference temperature was 5.6 °C (the centroid). Activation energies:
+
+| Parameter | R0 | R1 | C1 | M | γ |
+|---|---|---|---|---|---|
+| E<sub>a</sub> [kJ/mol] | 29.6 | 24.0 | 22.8 | −2.8 | 17.7 |
+
+Calibration RMSE per record: 39.9, 35.7, 27.6, 33.6, 23.7 and 29.5 mV (−20 to 40 °C).
+These are higher than the independent per-temperature fits, as expected for a
+constrained model.
+
+### Prediction of drive cycles not used for calibration
+
+Six models were evaluated on the same test cycles. Every model used the test
+temperature's C/20 OCV and capacity, initial SOC 1 and initial hysteresis +1. No model
+was selected using these results, so the table is a comparison, not an unbiased error
+estimate for a "best" model chosen from it.
+
+| Median RMSE [mV] | −20 °C | −10 °C | 0 °C | 10 °C | 25 °C | 40 °C |
+|---|---|---|---|---|---|---|
+| A: 25 °C parameters everywhere | 333.9 | 195.5 | 99.3 | 53.4 | 27.5 | 25.9 |
+| B: own-temperature calibration | 162.4 | 97.1 | 56.9 | 28.2 | 27.5 | 22.1 |
+| C: per-temperature calibrations, scheduled on measured temperature | 85.6 | 103.0 | 55.6 | 27.9 | 26.5 | 22.4 |
+| D: C without the test temperature's calibration | 223.9 | 74.1 | 40.9 | 42.9 | 32.2 | 46.0 |
+| E: global Arrhenius fit | 113.1 | 77.6 | 41.9 | 38.6 | 30.3 | 33.6 |
+| F: E without the test temperature's HPPC test | 184.4 | 92.1 | 35.1 | 51.3 | 31.4 | 39.7 |
+
+| US06 RMSE [mV] | −20 °C | −10 °C | 0 °C | 10 °C | 25 °C | 40 °C |
+|---|---|---|---|---|---|---|
+| A | 397.0 | 246.1 | 138.6 | 69.3 | 25.6 | 43.0 |
+| C | 137.5 | 129.1 | 72.0 | 38.8 | 24.8 | 26.5 |
+| E | 121.4 | 100.3 | 62.5 | 54.5 | 35.0 | 49.8 |
+
+![Prediction error versus temperature](../images/lg_hg2_temperature_rmse.png)
+
+**Findings.**
+
+- **Temperature-dependent parameters are essential.** With 25 °C parameters
+  everywhere (A), the median error is 334 mV at −20 °C and 196 mV at −10 °C. Every
+  temperature-aware model lowers it substantially.
+- **Scheduling on the measured cell temperature matters most when cold.** At −20 °C,
+  following the measured temperature (C) instead of the fixed calibration (B) cuts the
+  error from 162 to 86 mV. The cell warms by up to about 5 °C during a drive cycle,
+  and R0 changes steeply with temperature there.
+- **With calibrations at every temperature** (models B, C and E):
+  - Model C is lowest at −20, 10 and 25 °C, and within 0.3 mV of B at 40 °C.
+  - The global Arrhenius fit (E) is better at −10 and 0 °C, where the per-temperature
+    fits were poorly determined, but worse at 10 °C and above.
+  - A single Arrhenius law per parameter is too rigid over −20 to 40 °C for this model
+    structure.
+  - At −10 and 0 °C, interpolating from neighbouring temperatures (D, F) is lower
+    still. This reinforces that the own-temperature calibrations there are the weak
+    link.
+- **Unseen temperatures.** Leaving a temperature out (D, F) predicts interior
+  temperatures with 31–92 mV. The extremes require extrapolation and are much worse:
+  184–224 mV at −20 °C and 40–46 mV at 40 °C. At the extremes, Arrhenius extrapolation
+  (F) does better than holding the nearest calibration (D).
+- **Cold operation remains the main weakness.** Even the best model in each column
+  has 74–86 mV at −10 and −20 °C, against 22–28 mV at 10 °C and above. At −20 °C the
+  residual on US06 spikes to about ±500 mV during the high-current segments (figure
+  below). That is consistent with the strongly non-linear, current-dependent kinetics
+  expected at low temperature, which a linear RC model cannot represent.
+
+![US06 at -20 °C, model C](../images/lg_hg2_temperature_us06_n20.png)
+
+### Next steps indicated by these results
+
+- **Current-dependent (Butler–Volmer-type) resistance**, most needed at low
+  temperature.
+- **Smoother temperature dependence for the dynamic parameters**: for example,
+  Arrhenius laws for resistances combined with SOC tables, or regularization across
+  temperature instead of independent fits.
+- **A lumped thermal model**, to predict the cell temperature that the model currently
+  takes from measurements.

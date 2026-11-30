@@ -129,7 +129,9 @@ PARAMETER_UNITS: dict[str, str] = {
     "M": "V",
     "GAMMA": "-",
     "SOC0": "-",
+    **{f"EA_{symbol}": "kJ/mol" for symbol in ("R0", "R1", "C1", "R2", "C2", "M", "GAMMA")},
 }
+"""Units by symbol; ``EA_<symbol>`` are activation energies of the Arrhenius fit."""
 
 CIRCUIT_SYMBOLS: tuple[str, ...] = ("R0", "R1", "C1", "R2", "C2")
 """Circuit elements; these can be tabulated over SOC."""
@@ -885,8 +887,8 @@ class TheveninModel:
         soc = initial_soc + integrate_soc_change(
             time, current, capacity, self.current_interpolation
         )
-        hysteresis_rate: Any = p.hysteresis_rate if p.has_hysteresis else None
-        hysteresis_magnitude: Any = p.hysteresis_v if p.has_hysteresis else None
+        hysteresis_rate: Any = getattr(p, "hysteresis_rate", None)
+        hysteresis_magnitude: Any = getattr(p, "hysteresis_v", None)
         r0: float | NDArray[np.float64]
         if isinstance(p, TemperatureDependentParameters):
             at_samples = p.evaluate(soc, temperature)

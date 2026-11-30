@@ -8,6 +8,22 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- `TemperatureDependentParameters`: one parameter set per calibration temperature
+  (constant or SOC tables), with piecewise-Arrhenius interpolation (ln p linear in 1/T)
+  and end values held.
+  - `TheveninModel.simulate(temperature_c=...)` schedules parameters on the measured
+    cell temperature.
+  - `DigitalTwin.evaluate` uses the dataset's temperature automatically.
+- `fit_arrhenius` / `ArrheniusFit`: apparent activation energies of calibrated
+  parameters.
+- `fit_thevenin_arrhenius` / `CalibrationRecord` / `ArrheniusModelFit`: joint fit of
+  Arrhenius laws (reference value plus activation energy per parameter, optional
+  shared-activation R0 SOC table) to several calibration tests. It uses each sample's
+  measured temperature and defaults to a centroid reference temperature.
+- `examples/lg_hg2_temperature.py`: calibration at all six LG HG2 temperatures and a
+  six-model comparison on held-out drive cycles, including two
+  leave-one-temperature-out variants. Data problems found (10 °C LA92, 40 °C Mixed4–8,
+  missing Mixed3) are documented.
 - Optional second RC branch (`r2_ohm`, `c2_farad`) and one-state hysteresis
   (`hysteresis_v` M, `hysteresis_rate` γ) in `TheveninParameters` and
   `SOCDependentParameters`.
