@@ -22,9 +22,15 @@
 
 ::: celltwin.models.electrical
 
+::: celltwin.models.temperature
+
 ## Estimation
 
 ::: celltwin.estimation.parameter_fitting
+
+::: celltwin.estimation.soc_dependent_fitting
+
+::: celltwin.estimation.temperature
 
 ::: celltwin.estimation.metrics
 

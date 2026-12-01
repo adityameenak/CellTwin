@@ -317,7 +317,7 @@ class FitResult:
             tau = np.asarray(values)
             if tau.ndim == 0 or np.ptp(tau) == 0:
                 return f"{label} = {float(np.ravel(tau)[0]):.4g} s"
-            return f"{label} ranges {tau.min():.4g}-{tau.max():.4g} s over the SOC breakpoints"
+            return f"{label} ranges {np.min(tau):.4g}-{np.max(tau):.4g} s over the SOC breakpoints"
 
         taus = [tau_text("tau1 = R1*C1", self.parameters.tau1_s)]
         if self.parameters.tau2_s is not None:
@@ -579,8 +579,8 @@ def fit_thevenin(
     soc_change = integrate_soc_change(time, current, capacity_ah, current_interpolation)
     fixed_ocv: NDArray[np.float64] | None = None
     if "SOC0" in names:
-        feasible_low = max(all_bounds["SOC0"][0], ocv_curve.soc_min - float(soc_change.min()))
-        feasible_high = min(all_bounds["SOC0"][1], ocv_curve.soc_max - float(soc_change.max()))
+        feasible_low = max(all_bounds["SOC0"][0], ocv_curve.soc_min - float(np.min(soc_change)))
+        feasible_high = min(all_bounds["SOC0"][1], ocv_curve.soc_max - float(np.max(soc_change)))
         if not feasible_low < feasible_high:
             raise ParameterError(
                 f"No initial SOC keeps the trajectory inside the OCV domain: the record "
@@ -609,7 +609,7 @@ def fit_thevenin(
         if not np.all(ocv_curve.contains(soc)):
             raise ParameterError(
                 f"With initial SOC {initial_soc:.4f} and capacity {capacity_ah} Ah the SOC "
-                f"trajectory spans {soc.min():.4f} to {soc.max():.4f}, outside the OCV domain "
+                f"trajectory spans {np.min(soc):.4f} to {np.max(soc):.4f}, outside the OCV domain "
                 f"[{ocv_curve.soc_min:g}, {ocv_curve.soc_max:g}]. Check initial_soc, capacity "
                 "and the current sign convention."
             )
@@ -631,6 +631,7 @@ def fit_thevenin(
         guess.setdefault("M", DEFAULT_HYSTERESIS_GUESS_V)
         guess.setdefault("GAMMA", DEFAULT_HYSTERESIS_RATE_GUESS)
     if has_charge_transfer:
+        assert cell_temperature is not None
         # start with a small-signal charge-transfer resistance RT/(F I0) of half R0
         thermal = 8.314462618 * (float(np.mean(cell_temperature)) + 273.15) / 96485.33212
         guess.setdefault("I0", thermal / (0.5 * guess["R0"]))
@@ -673,7 +674,7 @@ def fit_thevenin(
             polarization = polarization + integrate_polarization(
                 time, current, values["R2"], values["C2"], 0.0, current_interpolation
             )
-        voltage_model = ocv - current * values["R0"] - polarization
+        voltage_model: NDArray[np.float64] = ocv - current * values["R0"] - polarization
         if has_hysteresis:
             state = integrate_hysteresis(
                 time,
@@ -685,10 +686,12 @@ def fit_thevenin(
             )
             voltage_model = voltage_model + values["M"] * state
         if has_charge_transfer:
+            assert cell_temperature is not None
             voltage_model = voltage_model - charge_transfer_overpotential(
                 current, values["I0"], cell_temperature
             )
         if has_concentration:
+            assert cell_temperature is not None
             state = integrate_diffusion_state(
                 time, current, values["ILIM"], values["TAUD"], 0.0, current_interpolation
             )
@@ -799,8 +802,8 @@ def _check_branch_order(
     t1, t2 = np.asarray(tau1, dtype=float), np.asarray(tau2, dtype=float)
     if np.any(t1 > t2):
         diagnostics.warnings.append(
-            f"RC branch 1 (tau1 {t1.min():.3g}-{t1.max():.3g} s) is slower than branch 2 "
-            f"(tau2 {t2.min():.3g}-{t2.max():.3g} s) at least once. The branches are "
+            f"RC branch 1 (tau1 {np.min(t1):.3g}-{np.max(t1):.3g} s) is slower than branch 2 "
+            f"(tau2 {np.min(t2):.3g}-{np.max(t2):.3g} s) at least once. The branches are "
             "interchangeable, so this is a labelling issue, but crossing time constants in "
             "SOC tables indicate that the two branches are not separately identifiable."
         )
@@ -835,7 +838,7 @@ def _diagnose(
 
     _, singular, vt = np.linalg.svd(jacobian, full_matrices=False)
     rank_tol = (
-        (singular.max() if singular.size else 0.0) * max(jacobian.shape) * np.finfo(float).eps
+        (np.max(singular) if singular.size else 0.0) * max(jacobian.shape) * np.finfo(float).eps
     )
     rank = int(np.sum(singular > rank_tol))
     inverse_sq = np.zeros_like(singular)
@@ -933,15 +936,15 @@ def _diagnose(
     if tau_s is not None:
         tau = np.atleast_1d(np.asarray(tau_s, dtype=float))
         median_step = float(np.median(np.diff(time)))
-        if tau.min() < median_step:
+        if np.min(tau) < median_step:
             messages.append(
-                f"tau1 = {tau.min():.3g} s is shorter than the median sampling interval "
+                f"tau1 = {np.min(tau):.3g} s is shorter than the median sampling interval "
                 f"({median_step:.3g} s); the RC transient is not resolved and R1/C1 may be "
                 "confounded with R0."
             )
-        if tau.max() > 0.5 * (time[-1] - time[0]):
+        if np.max(tau) > 0.5 * (time[-1] - time[0]):
             messages.append(
-                f"tau1 = {tau.max():.3g} s exceeds half the record length; the RC relaxation "
+                f"tau1 = {np.max(tau):.3g} s exceeds half the record length; the RC relaxation "
                 "is not fully observed."
             )
 

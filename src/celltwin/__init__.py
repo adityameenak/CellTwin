@@ -6,7 +6,7 @@ Main entry points
 -----------------
 * :class:`DigitalTwin` - high-level workflow (load, set OCV, fit, simulate, evaluate).
 * :func:`load_csv` / :class:`ColumnMapping` - data import with unit conversion.
-* :class:`TheveninModel` / :class:`TheveninParameters` - first-order ECM.
+* :class:`TheveninModel` / :class:`TheveninParameters` - one- or two-RC ECM.
 * :func:`fit_thevenin` - nonlinear least-squares parameter estimation.
 * :class:`ExtendedKalmanFilter` - online SOC and state estimation from measurements.
 """

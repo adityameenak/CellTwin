@@ -38,6 +38,10 @@ class ParameterError(CellTwinError, ValueError):
     """Raised for invalid, non-physical, or inconsistent model parameters."""
 
 
+class ModelFormatError(CellTwinError, ValueError):
+    """Raised for malformed or unsupported saved model documents."""
+
+
 class OperatingLimitError(CellTwinError, RuntimeError):
     """Raised when a simulation violates operating limits and ``on_limit='raise'``."""
 

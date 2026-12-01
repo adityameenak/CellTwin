@@ -602,7 +602,7 @@ class ExtendedKalmanFilter:
         self._mean = np.array(mean)
         self._cov = np.diag(variance)
         self._time = self._current = self._temperature = self._capacity = None
-        self._last_update: float | None = None
+        self._last_update = None
 
     # ------------------------------------------------------------------ filter
     def _check_temperature(self, temperature_c: float | None) -> float | None:
@@ -757,6 +757,7 @@ class ExtendedKalmanFilter:
             voltage += magnitude * float(mean[self._ih])
             jac[self._ih] = magnitude
         if values.exchange_current is not None:
+            assert temperature is not None
             i_ex = float(values.exchange_current[0])
             voltage -= float(charge_transfer_overpotential(current_a, i_ex, temperature))
             scale = (

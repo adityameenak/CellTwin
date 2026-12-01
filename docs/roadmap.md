@@ -24,8 +24,9 @@ unscented filter.
 
 ## 4. Digital-twin functionality
 Sequential ingestion of new measurements (done for states: `ExtendedKalmanFilter.step`), model recalibration,
-historical parameter tracking, persistent cell state and model serialization, and
-prediction uncertainty. Only once these exist will CellTwin describe its models as
+historical parameter tracking, persistent filter state, and
+prediction uncertainty. Versioned model serialization is implemented (see
+[persistence](persistence.md)); it does not store a running filter. Only once these exist will CellTwin describe its models as
 digital twins.
 
 ## 5. Thermal modelling

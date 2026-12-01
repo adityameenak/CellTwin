@@ -138,7 +138,12 @@ class ColumnMapping:
         """
         present = set(available_columns) if available_columns is not None else set()
         optional = {_FIELDS[column][0]: column for column in OPTIONAL_COLUMNS if column in present}
-        return cls(**optional)
+        return cls(
+            temperature=optional.get("temperature"),
+            cycle_number=optional.get("cycle_number"),
+            charge_capacity=optional.get("charge_capacity"),
+            discharge_capacity=optional.get("discharge_capacity"),
+        )
 
     def source_columns(self) -> dict[str, str]:
         """Return ``{canonical_column: source_column}`` for every mapped column."""

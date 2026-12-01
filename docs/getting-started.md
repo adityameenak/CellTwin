@@ -3,11 +3,15 @@
 ## Installation
 
 ```bash
-git clone <repository-url> CellTwin
+git clone git@github.com:adityameenak/CellTwin.git CellTwin
 cd CellTwin
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 ```
+
+Repository access is required while the repository is private. From an existing
+checkout, begin at the virtual-environment step. For an ordinary installation use
+`pip install .`; the editable dev install above is for contributors.
 
 CellTwin requires Python ≥ 3.11 and depends on NumPy, SciPy, pandas and Matplotlib.
 
@@ -69,3 +73,50 @@ python examples/end_to_end_synthetic.py
 The script prints validation reports, cycle statistics, calibration and validation
 results, and a deliberately poorly excited fit that triggers identifiability warnings.
 Figures go to `examples/output/`.
+
+## Complete SDK workflow (no external datasets)
+
+```bash
+python examples/sdk_quickstart.py --output-dir sdk-output
+```
+
+This standalone script generates labelled synthetic calibration and validation data,
+fits a model, saves it to JSON, reloads it, checks that predictions are identical,
+and runs both batch and online EKF state estimation. It requires no files from the
+repository at runtime, so a copied script also works with an installed wheel.
+Outputs are `model.json`, `prediction.csv` and `state_estimates.csv`. Repeat runs
+explicitly overwrite the example's own outputs.
+
+The central persistence and estimation calls are:
+
+```python
+from celltwin import DigitalTwin, EKFNoise
+
+cell.save("cell-model.json")  # after the calibration above
+restored = DigitalTwin.load("cell-model.json")
+data = restored.load_data("datasets/synthetic/synthetic_dynamic_validation.csv")
+estimates = restored.estimate_states(
+    data,
+    initial_soc=0.6,
+    initial_soc_std=0.2,
+    noise=EKFNoise(voltage_std_v=0.003),
+)
+print(estimates.to_frame())
+
+online = restored.state_estimator(EKFNoise(voltage_std_v=0.003))
+online.reset(initial_soc=0.6, initial_soc_std=0.2)
+for t, i, v in zip(data.time_s, data.current_a, data.voltage_v, strict=True):
+    estimate = online.step(float(t), float(i), float(v))
+```
+
+The noise setting is illustrative for these synthetic records. Real measurements
+require appropriate model-error/noise characterization; see [state estimation](state-estimation.md).
+Positive current is discharge. Nonlinear kinetic terms and temperature-dependent
+parameters require measured temperature as well. Lower-level EKF calls accept missing
+voltage as NaN and skip that update; CSV/DataFrame ingestion still applies its validation
+policy (`strict=False` reports rather than rejects invalid measurements).
+
+See [model persistence](persistence.md) for snapshot scope, errors and version compatibility.
+The original [scientific example](#running-the-full-example) additionally generates plots
+and demonstrates identifiability diagnostics. Synthetic recovery verifies implementation;
+it does not establish accuracy on a new physical cell.

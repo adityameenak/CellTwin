@@ -1,0 +1,251 @@
+"""Versioned JSON model snapshots (no executable objects or experimental records).
+
+The schema version is independent of the package version. Version 1 preserves a
+model for prediction and creating a new estimator, not an in-progress EKF session.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import tempfile
+from dataclasses import asdict, fields
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from celltwin.exceptions import ModelFormatError
+from celltwin.models.electrical import OperatingLimits, SOCDependentParameters, TheveninParameters
+from celltwin.models.ocv import OCVCurve
+from celltwin.models.temperature import TemperatureDependentParameters
+
+if TYPE_CHECKING:
+    from celltwin.core.twin import DigitalTwin
+
+Parameters = TheveninParameters | SOCDependentParameters | TemperatureDependentParameters
+SCHEMA_VERSION = 1
+
+
+def _object(value: Any, keys: set[str]) -> dict[str, Any]:
+    if not isinstance(value, dict) or set(value) != keys:
+        raise ModelFormatError(f"Expected an object with exactly these fields: {sorted(keys)}.")
+    return value
+
+
+def _finite_numbers(value: Any) -> None:
+    """Reject booleans, non-finite numbers and non-JSON values at the boundary."""
+    if value is None or isinstance(value, str):
+        return
+    if isinstance(value, bool):
+        raise ModelFormatError("Boolean values are not supported in model documents.")
+    if isinstance(value, int | float):
+        if not math.isfinite(value):
+            raise ModelFormatError("Model numbers must be finite.")
+    elif isinstance(value, list):
+        for item in value:
+            _finite_numbers(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _finite_numbers(item)
+    else:
+        raise ModelFormatError(f"Unsupported value type: {type(value).__name__}.")
+
+
+def _number(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ModelFormatError("Expected a number, not a string or boolean.")
+    return float(value)
+
+
+def _text(value: Any, *, nullable: bool = True) -> str | None:
+    if isinstance(value, str) or (nullable and value is None):
+        return value
+    raise ModelFormatError("Expected a string" + (" or null." if nullable else "."))
+
+
+def _parameter_document(parameters: Parameters) -> dict[str, Any]:
+    if isinstance(parameters, TemperatureDependentParameters):
+        return {
+            "kind": "temperature",
+            "temperatures_c": parameters.temperatures_c.tolist(),
+            "parameter_sets": [_parameter_document(p) for p in parameters.parameter_sets],
+        }
+    return {
+        "kind": "constant" if isinstance(parameters, TheveninParameters) else "soc",
+        "values": parameters.to_dict(),
+    }
+
+
+def _numeric_tree(value: Any) -> None:
+    if isinstance(value, list):
+        for item in value:
+            _numeric_tree(item)
+    else:
+        _number(value)
+
+
+def _parameters(document: Any, *, allow_temperature: bool = True) -> Parameters:
+    if not isinstance(document, dict):
+        raise ModelFormatError("Parameters must be an object.")
+    kind = document.get("kind")
+    if kind == "temperature" and allow_temperature:
+        _object(document, {"kind", "temperatures_c", "parameter_sets"})
+        _numeric_tree(document["temperatures_c"])
+        if not isinstance(document["parameter_sets"], list):
+            raise ModelFormatError("parameter_sets must be a list.")
+        sets = [_parameters(p, allow_temperature=False) for p in document["parameter_sets"]]
+        # Nested temperature models are rejected above; constructors enforce matching structure.
+        return TemperatureDependentParameters(document["temperatures_c"], sets)  # type: ignore[arg-type]
+    if kind not in ("constant", "soc"):
+        raise ModelFormatError(f"Unsupported parameter kind: {kind!r}.")
+    _object(document, {"kind", "values"})
+    cls = TheveninParameters if kind == "constant" else SOCDependentParameters
+    values = _object(document["values"], {f.name for f in fields(cls)})
+    for value in values.values():
+        if value is not None:
+            _numeric_tree(value)
+    return cls.from_dict(values)
+
+
+def _document(cell: DigitalTwin) -> dict[str, Any]:
+    from celltwin import __version__
+
+    ocv = cell._require_ocv()
+    return {
+        "format": "celltwin.model",
+        "schema_version": SCHEMA_VERSION,
+        "celltwin_version": __version__,
+        "current_sign_convention": "discharge_positive",
+        "cell": {
+            "name": cell.name,
+            "chemistry": cell.chemistry,
+            "nominal_capacity_ah": cell.nominal_capacity_ah,
+        },
+        "settings": {
+            "current_interpolation": cell.current_interpolation,
+            "rest_threshold_a": cell.rest_threshold_a,
+            "limits": asdict(cell.limits),
+        },
+        "ocv": {
+            "soc": ocv.soc.tolist(),
+            "voltage_v": ocv.voltage_v.tolist(),
+            "interpolation": ocv.interpolation,
+            "name": ocv.name,
+        },
+        "parameters": _parameter_document(cell._require_parameters()),
+        "calibration": {
+            "data_hash": cell._calibration_hash,
+            "temperature_c": cell._calibration_temperature_c,
+        },
+    }
+
+
+def _restore(document: Any) -> DigitalTwin:
+    from celltwin.core.twin import DigitalTwin
+
+    _finite_numbers(document)
+    doc = _object(
+        document,
+        {
+            "format",
+            "schema_version",
+            "celltwin_version",
+            "current_sign_convention",
+            "cell",
+            "settings",
+            "ocv",
+            "parameters",
+            "calibration",
+        },
+    )
+    if doc["format"] != "celltwin.model":
+        raise ModelFormatError("Not a CellTwin model document.")
+    if type(doc["schema_version"]) is not int or doc["schema_version"] != SCHEMA_VERSION:
+        raise ModelFormatError(f"Unsupported schema_version: {doc['schema_version']!r}.")
+    if doc["current_sign_convention"] != "discharge_positive":
+        raise ModelFormatError("Saved models must use discharge_positive current.")
+    _text(doc["celltwin_version"], nullable=False)
+    cell = _object(doc["cell"], {"name", "chemistry", "nominal_capacity_ah"})
+    settings = _object(doc["settings"], {"current_interpolation", "rest_threshold_a", "limits"})
+    limits = _object(settings["limits"], {f.name for f in fields(OperatingLimits)})
+    for value in limits.values():
+        if value is not None:
+            _number(value)
+    restored = DigitalTwin(
+        _number(cell["nominal_capacity_ah"]),
+        _text(cell["chemistry"]),
+        name=_text(cell["name"]),
+        limits=OperatingLimits(**limits),
+        current_interpolation=settings["current_interpolation"],
+        rest_threshold_a=_number(settings["rest_threshold_a"]),
+    )
+    ocv = _object(doc["ocv"], {"soc", "voltage_v", "interpolation", "name"})
+    _numeric_tree(ocv["soc"])
+    _numeric_tree(ocv["voltage_v"])
+    restored.set_ocv_curve(
+        OCVCurve(
+            ocv["soc"],
+            ocv["voltage_v"],
+            interpolation=ocv["interpolation"],
+            name=_text(ocv["name"]),
+        )
+    )
+    restored.set_parameters(parameters=_parameters(doc["parameters"]))
+    calibration = _object(doc["calibration"], {"data_hash", "temperature_c"})
+    restored._calibration_hash = _text(calibration["data_hash"])
+    temperature = calibration["temperature_c"]
+    restored._calibration_temperature_c = None if temperature is None else _number(temperature)
+    return restored
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ModelFormatError(f"Duplicate JSON field: {key!r}.")
+        result[key] = value
+    return result
+
+
+def load_model(path: str | Path) -> DigitalTwin:
+    """Load and validate a schema-v1 JSON model; filesystem errors propagate unchanged."""
+    try:
+        document = json.loads(
+            Path(path).read_text(encoding="utf-8"), object_pairs_hook=_unique_object
+        )
+        return _restore(document)
+    except (ValueError, TypeError, KeyError, OverflowError) as error:
+        if isinstance(error, ModelFormatError):
+            raise
+        raise ModelFormatError(f"Invalid CellTwin model: {error}") from error
+
+
+def save_model(cell: DigitalTwin, path: str | Path, *, overwrite: bool = False) -> Path:
+    """Atomically save a validated model; refuse overwriting unless explicitly requested."""
+    path = Path(path)
+    document = _document(cell)
+    try:
+        _restore(document)
+        payload = json.dumps(document, indent=2, allow_nan=False) + "\n"
+    except (ValueError, TypeError, KeyError, OverflowError) as error:
+        if isinstance(error, ModelFormatError):
+            raise
+        raise ModelFormatError(f"Cannot save invalid model: {error}") from error
+    # Use a sibling temporary file so publication stays on the same filesystem.
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if overwrite:
+            os.replace(temporary, path)
+        else:
+            os.link(temporary, path)  # atomic create; fails if another writer got there first
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return path

@@ -146,6 +146,10 @@ class DigitalTwin:
     ) -> None:
         if not np.isfinite(nominal_capacity_ah) or nominal_capacity_ah <= 0:
             raise ParameterError("nominal_capacity_ah must be positive and finite.")
+        if current_interpolation not in ("zoh", "linear"):
+            raise ParameterError("current_interpolation must be 'zoh' or 'linear'.")
+        if not np.isfinite(rest_threshold_a) or rest_threshold_a < 0:
+            raise ParameterError("rest_threshold_a must be non-negative and finite.")
         self.nominal_capacity_ah = float(nominal_capacity_ah)
         self.chemistry = chemistry
         self.name = name
@@ -162,6 +166,30 @@ class DigitalTwin:
         self.state_estimates: list[StateEstimationResult] = []
         self._calibration_hash: str | None = None
         self._calibration_temperature_c: float | None = None
+
+    def save(self, path: str | Path, *, overwrite: bool = False) -> Path:
+        """Save a versioned JSON model for prediction and creating new estimators.
+
+        Stores OCV, parameters, settings and calibration provenance. Measurements,
+        fit diagnostics, result history and live EKF state are not stored. The model
+        must have both OCV and parameters set. Existing files are protected unless
+        ``overwrite=True``. Parent directories must already exist.
+        """
+        from celltwin.core.persistence import save_model
+
+        return save_model(self, path, overwrite=overwrite)
+
+    @classmethod
+    def load(cls, path: str | Path) -> DigitalTwin:
+        """Restore a model saved by :meth:`save`, reapplying physical validation.
+
+        Raises ``ModelFormatError`` for malformed or unsupported documents. Normal
+        filesystem exceptions (such as ``FileNotFoundError``) are preserved.
+        Returns a base ``DigitalTwin``; subclass-specific state is not serialized.
+        """
+        from celltwin.core.persistence import load_model
+
+        return load_model(path)
 
     # ------------------------------------------------------------------ inputs
     def _as_cycling_data(
@@ -324,9 +352,10 @@ class DigitalTwin:
             estimated or supplied.
         parameters
             Parameters to estimate. ``"thevenin"``: subset of ``("R0", "R1", "C1",
-            "R2", "C2", "M", "GAMMA", "SOC0")``. ``"thevenin_soc"``: circuit elements
+            "R2", "C2", "M", "GAMMA", "I0", "ILIM", "TAUD", "SOC0")``.
+            ``"thevenin_soc"``: circuit elements
             ``("R0", "R1", "C1", "R2", "C2")`` are tabulated, ``"M"``/``"GAMMA"`` are
-            scalars.
+            scalars, as are ``"I0"``, ``"ILIM"`` and ``"TAUD"``.
         initial_soc
             SOC at the first sample. If omitted and ``"SOC0"`` is not estimated, it is
             inferred from the first sample's voltage via the OCV curve, which assumes the
@@ -380,6 +409,11 @@ class DigitalTwin:
                 raise ParameterError(
                     "For model='thevenin_soc', initial_guess must be a parameter object."
                 )
+            soc_guess = initial_guess if initial_guess is not None else self.parameters
+            if isinstance(soc_guess, TemperatureDependentParameters):
+                raise ParameterError(
+                    "Select a temperature snapshot with at_temperature() before SOC fitting."
+                )
             result = fit_thevenin_soc_dependent(
                 calibration.time_s,
                 calibration.current_a,
@@ -390,7 +424,7 @@ class DigitalTwin:
                 initial_soc=initial_soc,  # type: ignore[arg-type]
                 initial_soc_source=soc_source,
                 parameters=parameters,
-                initial_guess=initial_guess if initial_guess is not None else self.parameters,
+                initial_guess=soc_guess,
                 bounds=bounds,
                 current_interpolation=self.current_interpolation,
                 rest_threshold_a=self.rest_threshold_a,
@@ -452,7 +486,8 @@ class DigitalTwin:
 
         ``initial_polarization_v`` is a pair for two RC branches; ``initial_hysteresis``
         is the hysteresis state in [-1, 1] (ignored without hysteresis);
-        ``temperature_c`` [degC] is required for temperature-dependent parameters.
+        ``temperature_c`` [degC] is required for temperature-dependent parameters,
+        Butler-Volmer charge transfer, and concentration overpotential.
         """
         return self.model.simulate(
             time,
@@ -536,7 +571,7 @@ class DigitalTwin:
             temperature_input = evaluation.temperature_c
             if temperature_input is None or not np.all(np.isfinite(temperature_input)):
                 raise ParameterError(
-                    "These parameters (temperature-dependent or with a Butler-Volmer term) "
+                    "These parameters (temperature-dependent, Butler-Volmer or concentration) "
                     "need a complete temperature_c column in the evaluation data."
                 )
         simulation = model.simulate(
@@ -613,7 +648,9 @@ class DigitalTwin:
             Estimate the current-sensor offset as a state, with this prior standard
             deviation [A] around zero.
         mapping, strict, **read_csv_kwargs
-            Import options when ``data`` is a path or DataFrame.
+            Import options when ``data`` is a path or DataFrame. Strict ingestion
+            rejects missing voltage; ``strict=False`` reports it and allows the EKF
+            to skip those updates. Missing time/current still prevent estimation.
         """
         dataset = self._as_cycling_data(data, mapping, strict, read_csv_kwargs)
         if initial_soc is None:
@@ -694,11 +731,11 @@ class DigitalTwin:
             lines.append(
                 f"  parameters: SOC-dependent, {p.soc_breakpoints.size} breakpoints "
                 f"(SOC {p.soc_breakpoints[0]:g}-{p.soc_breakpoints[-1]:g}); "
-                f"R0 {1e3 * p.r0_ohm.min():.4g}-{1e3 * p.r0_ohm.max():.4g} mOhm, "
-                f"R1 {1e3 * p.r1_ohm.min():.4g}-{1e3 * p.r1_ohm.max():.4g} mOhm, "
-                f"tau1 {p.tau1_s.min():.4g}-{p.tau1_s.max():.4g} s"
+                f"R0 {1e3 * np.min(p.r0_ohm):.4g}-{1e3 * np.max(p.r0_ohm):.4g} mOhm, "
+                f"R1 {1e3 * np.min(p.r1_ohm):.4g}-{1e3 * np.max(p.r1_ohm):.4g} mOhm, "
+                f"tau1 {np.min(p.tau1_s):.4g}-{np.max(p.tau1_s):.4g} s"
                 + (
-                    f", tau2 {p.tau2_s.min():.4g}-{p.tau2_s.max():.4g} s"
+                    f", tau2 {np.min(p.tau2_s):.4g}-{np.max(p.tau2_s):.4g} s"
                     if p.tau2_s is not None
                     else ""
                 )

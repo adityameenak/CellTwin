@@ -390,7 +390,7 @@ def _check_time(
                     Severity.INFO,
                     "time_gap",
                     f"{int(gaps.sum())} sampling interval(s) exceed {gap_factor:g}x the median "
-                    f"interval ({median_step:.4g} s); longest is {steps.max():.4g} s.",
+                    f"interval ({median_step:.4g} s); longest is {np.max(steps):.4g} s.",
                     column=TIME,
                     rows=later_rows[gaps],
                 )
