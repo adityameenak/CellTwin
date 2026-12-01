@@ -222,6 +222,14 @@ errors in % SOC:
   and an offset look alike. Enable it when a sensor offset is plausible, ideally with a
   prior that reflects the sensor's specification.
 
+## Checkpoint and resume
+
+Use `estimator.save_checkpoint("filter.json")` after a successful step, then
+`ExtendedKalmanFilter.load_checkpoint("filter.json")` in a later process. Continue
+with `step()` and the next timestamp; `run()` and `reset()` start over. The complete
+model, noise, mean, covariance and recursion inputs are preserved. See the
+[persistence guide](persistence.md#resuming-a-live-ekf) for validation and scope.
+
 ## Limitations
 
 - Gaussian, white process noise; the correlation between the current noise in the

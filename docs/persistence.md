@@ -31,8 +31,8 @@ Raw measurements, fit diagnostics, result histories and a running filter's state
 **not** included. Keep experimental records and calibration reports separately for
 reproducibility. After loading, `fit_result` is `None` and history lists are empty.
 `plot_results()` needs a new evaluation or fit. A loaded model can create a **new**
-EKF via `state_estimator()`; it does not resume an existing filter. Exact EKF resume
-would additionally require covariance, previous input, capacity and timing state.
+EKF via `state_estimator()`; it does not resume an existing filter. Use the separate
+[EKF checkpoint API](#resuming-a-live-ekf) to persist an in-progress session.
 
 ## File behavior and compatibility
 
@@ -65,3 +65,63 @@ there is no stable 1.x API promise yet. Pin the package version used for a study
 The distribution includes `py.typed`. CI runs mypy over the package and a small
 consumer API example; this is not a claim of strict typing everywhere. Dynamic
 pandas/JSON boundaries and SciPy calls still use some `Any` types.
+
+## Resuming a live EKF
+
+An EKF checkpoint is a separate, self-contained artifact. No model file is needed
+alongside it:
+
+```python
+from celltwin import ExtendedKalmanFilter
+
+# estimator has already been initialized and processed some measurements.
+estimator.save_checkpoint("filter.json")
+
+# In another Python process:
+estimator = ExtendedKalmanFilter.load_checkpoint("filter.json")
+estimate = estimator.step(next_time_s, next_current_a, next_voltage_v, next_temperature_c)
+```
+
+Save after `reset()` (a prior before the first sample) or after a successful `step()`.
+After restoring a processed stream, supply the **next** sample with a strictly later
+timestamp on the same time axis. Do not replay the last sample. Do not call `reset()`
+or `run()` to resume: both intentionally replace the restored state. `step()` accepts
+NaN voltage and skips that update, as before. A long time gap is propagated using
+the configured current interpolation; a checkpoint does not invent unrecorded inputs.
+
+The checkpoint preserves:
+
+- Model parameters and OCV curve, including all SOC/temperature tables and optional terms.
+- Current interpolation and every `EKFNoise` setting.
+- State names/order and mean, including the optional current-sensor offset.
+- The **full covariance matrix**, including cross-covariances.
+- Previous timestamp, measured current, and temperature when required.
+- Capacity fixed at the first sample, and the most recent voltage-update timestamp.
+
+The last update time may precede the last sample when voltage is missing. Keeping it
+preserves the correlated-error noise inflation. Likewise, temperature-dependent
+capacity must retain its original value rather than being recomputed at restart.
+
+The format is `celltwin.ekf`, schema version 1, with a producing package version.
+Model snapshots and checkpoints are not interchangeable. Validation checks finite
+values, state dimensions/order, covariance symmetry and positive semidefiniteness,
+noise parameters, and input/timing/capacity consistency. Covariance checks allow only
+scale-relative floating-point roundoff (100 × state count × machine epsilon × largest
+absolute covariance entry). Accepted values are restored unchanged; there is no PSD
+projection or covariance reconstruction from standard deviations. Non-finite state
+cannot be saved. Finite SOC/diffusion states outside their model domain are preserved
+for processed streams, matching the filter's existing domain handling rather than
+silently clipping them.
+
+The atomic-write, explicit-overwrite, filesystem-error and `ModelFormatError` behavior
+is the same as model snapshots. An uninitialized filter raises `ParameterError` on
+save. Checkpoints store no raw measurements or historical result arrays. They do not
+update capacity or circuit parameters, and do not provide a cell database or concurrent
+session coordination. Call save between steps in a single owning thread.
+
+Restart tests compare every subsequent mean and covariance with uninterrupted runs,
+including a separate Python process, irregular sampling, both current interpolations,
+missing voltage, and all model structures. Exact equality is verified in the same
+numerical environment; across package/NumPy/SciPy versions, numerical behavior can
+change. Pin versions for reproducible studies. The standalone SDK quickstart now
+checkpoints and resumes halfway through its online run.

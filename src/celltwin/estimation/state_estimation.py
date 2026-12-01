@@ -90,6 +90,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -515,6 +516,29 @@ class ExtendedKalmanFilter:
         self._temperature: float | None = None
         self._capacity: float | None = None
         self._last_update: float | None = None
+
+    def save_checkpoint(self, path: str | Path, *, overwrite: bool = False) -> Path:
+        """Atomically save an initialized filter, including its model and covariance.
+
+        Call after ``reset`` or a successful ``step``. Existing files are protected
+        unless ``overwrite=True``. See the persistence guide for schema and scope.
+        """
+        from celltwin.estimation.checkpoint import save_checkpoint
+
+        return save_checkpoint(self, path, overwrite=overwrite)
+
+    @classmethod
+    def load_checkpoint(cls, path: str | Path) -> ExtendedKalmanFilter:
+        """Load a self-contained checkpoint and resume with the next ``step``.
+
+        Do not call ``reset`` or ``run`` to resume: both discard the restored state.
+        The next timestamp must exceed the stored timestamp. Returns a base filter;
+        subclass-specific behavior/state is not serialized. Malformed checkpoints
+        raise ``ModelFormatError``; filesystem exceptions propagate unchanged.
+        """
+        from celltwin.estimation.checkpoint import load_checkpoint
+
+        return load_checkpoint(path)
 
     # ------------------------------------------------------------------ state
     @property

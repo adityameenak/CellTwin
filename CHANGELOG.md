@@ -8,6 +8,13 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- Live EKF checkpoint/resume: self-contained, versioned JSON preserves model, noise,
+  mean, full covariance, previous input/temperature/time, fixed capacity and last
+  voltage-update time. Atomic writes and strict structural/numerical validation.
+- Exact restart tests across all model types, both input interpolations, optional
+  current bias and missing-voltage gaps, including a fresh Python process. The SDK
+  quickstart now demonstrates resuming an online filter midway through a record.
+
 - SDK persistence: `DigitalTwin.save` / `DigitalTwin.load` with versioned JSON for
   all parameter types, OCV, operating settings and calibration provenance. Atomic
   writes, explicit overwrite, strict format validation and prediction round-trip tests.

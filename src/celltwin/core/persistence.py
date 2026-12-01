@@ -107,6 +107,24 @@ def _parameters(document: Any, *, allow_temperature: bool = True) -> Parameters:
     return cls.from_dict(values)
 
 
+def _ocv_document(ocv: OCVCurve) -> dict[str, Any]:
+    return {
+        "soc": ocv.soc.tolist(),
+        "voltage_v": ocv.voltage_v.tolist(),
+        "interpolation": ocv.interpolation,
+        "name": ocv.name,
+    }
+
+
+def _restore_ocv(document: Any) -> OCVCurve:
+    ocv = _object(document, {"soc", "voltage_v", "interpolation", "name"})
+    _numeric_tree(ocv["soc"])
+    _numeric_tree(ocv["voltage_v"])
+    return OCVCurve(
+        ocv["soc"], ocv["voltage_v"], interpolation=ocv["interpolation"], name=_text(ocv["name"])
+    )
+
+
 def _document(cell: DigitalTwin) -> dict[str, Any]:
     from celltwin import __version__
 
@@ -126,12 +144,7 @@ def _document(cell: DigitalTwin) -> dict[str, Any]:
             "rest_threshold_a": cell.rest_threshold_a,
             "limits": asdict(cell.limits),
         },
-        "ocv": {
-            "soc": ocv.soc.tolist(),
-            "voltage_v": ocv.voltage_v.tolist(),
-            "interpolation": ocv.interpolation,
-            "name": ocv.name,
-        },
+        "ocv": _ocv_document(ocv),
         "parameters": _parameter_document(cell._require_parameters()),
         "calibration": {
             "data_hash": cell._calibration_hash,
@@ -179,17 +192,7 @@ def _restore(document: Any) -> DigitalTwin:
         current_interpolation=settings["current_interpolation"],
         rest_threshold_a=_number(settings["rest_threshold_a"]),
     )
-    ocv = _object(doc["ocv"], {"soc", "voltage_v", "interpolation", "name"})
-    _numeric_tree(ocv["soc"])
-    _numeric_tree(ocv["voltage_v"])
-    restored.set_ocv_curve(
-        OCVCurve(
-            ocv["soc"],
-            ocv["voltage_v"],
-            interpolation=ocv["interpolation"],
-            name=_text(ocv["name"]),
-        )
-    )
+    restored.set_ocv_curve(_restore_ocv(doc["ocv"]))
     restored.set_parameters(parameters=_parameters(doc["parameters"]))
     calibration = _object(doc["calibration"], {"data_hash", "temperature_c"})
     restored._calibration_hash = _text(calibration["data_hash"])
@@ -210,9 +213,7 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def load_model(path: str | Path) -> DigitalTwin:
     """Load and validate a schema-v1 JSON model; filesystem errors propagate unchanged."""
     try:
-        document = json.loads(
-            Path(path).read_text(encoding="utf-8"), object_pairs_hook=_unique_object
-        )
+        document = _read_json(path)
         return _restore(document)
     except (ValueError, TypeError, KeyError, OverflowError) as error:
         if isinstance(error, ModelFormatError):
@@ -231,6 +232,14 @@ def save_model(cell: DigitalTwin, path: str | Path, *, overwrite: bool = False) 
         if isinstance(error, ModelFormatError):
             raise
         raise ModelFormatError(f"Cannot save invalid model: {error}") from error
+    return _write_json(payload, path, overwrite=overwrite)
+
+
+def _read_json(path: str | Path) -> Any:
+    return json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+
+
+def _write_json(payload: str, path: Path, *, overwrite: bool = False) -> Path:
     # Use a sibling temporary file so publication stays on the same filesystem.
     temporary: Path | None = None
     try:
