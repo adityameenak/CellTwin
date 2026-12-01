@@ -58,7 +58,9 @@ restored = DigitalTwin.load("cell-model.json")
 ```
 
 Snapshots preserve all supported model parameter types, OCV and operating settings.
-They exclude raw data, fit/result history and live EKF state; see
+Model snapshots exclude raw data, fit/result history and live EKF state. Separate
+`ExtendedKalmanFilter.save_checkpoint()` / `load_checkpoint()` methods persist a live
+filter, including full covariance and previous inputs, for resuming with `step()`. See
 [the persistence guide](docs/persistence.md). CellTwin remains alpha, with no stable
 1.x API promise. The package includes typing metadata and automated type checks.
 
@@ -402,8 +404,8 @@ Validation against public experimental datasets is a roadmap item.
    online capacity and resistance estimation (dual/joint EKF or recursive least
    squares), a UKF.
 4. **Digital-twin functionality**: sequential ingestion, online recalibration,
-   parameter history, persistent filter state, prediction uncertainty. Versioned model
-   serialization is implemented.
+   parameter history and prediction uncertainty. Versioned model serialization and
+   EKF checkpoint/resume are implemented.
 5. **Thermal model**: lumped energy balance with irreversible and entropic heat and
    convection; coupled electrothermal simulation.
 6. **Degradation**: capacity fade and resistance growth, calendar and cycle ageing,

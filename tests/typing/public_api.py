@@ -15,3 +15,7 @@ def check_api(cell: DigitalTwin, path: Path) -> None:
     assert_type(cell.simulate([0.0, 1.0], [0.0, 1.0], 0.5), SimulationResult)
     assert_type(cell.state_estimator(), ExtendedKalmanFilter)
     assert_type(cell.estimate_states(path, initial_soc_std=0.1), StateEstimationResult)
+
+    estimator = cell.state_estimator()
+    assert_type(estimator.save_checkpoint(path), Path)
+    assert_type(ExtendedKalmanFilter.load_checkpoint(path), ExtendedKalmanFilter)

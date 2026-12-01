@@ -84,7 +84,8 @@ This standalone script generates labelled synthetic calibration and validation d
 fits a model, saves it to JSON, reloads it, checks that predictions are identical,
 and runs both batch and online EKF state estimation. It requires no files from the
 repository at runtime, so a copied script also works with an installed wheel.
-Outputs are `model.json`, `prediction.csv` and `state_estimates.csv`. Repeat runs
+Outputs are `model.json`, `prediction.csv`, `state_estimates.csv` and a mid-run
+`ekf-checkpoint.json`. The online filter resumes from that checkpoint. Repeat runs
 explicitly overwrite the example's own outputs.
 
 The central persistence and estimation calls are:

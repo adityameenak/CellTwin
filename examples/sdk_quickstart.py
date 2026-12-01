@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from celltwin import DigitalTwin, EKFNoise
+from celltwin import DigitalTwin, EKFNoise, ExtendedKalmanFilter
 from celltwin.data.synthetic import (
     generate_dynamic_dataset,
     generate_hppc_dataset,
@@ -52,12 +52,16 @@ def main(output_dir: Path) -> None:
 
     online = restored.state_estimator(noise)
     online.reset(initial_soc=0.6, initial_soc_std=0.2)
-    for time_s, current_a, voltage_v in zip(
-        validation.time_s, validation.current_a, validation.voltage_v, strict=True
+    for k, (time_s, current_a, voltage_v) in enumerate(
+        zip(validation.time_s, validation.current_a, validation.voltage_v, strict=True)
     ):
         online.step(float(time_s), float(current_a), float(voltage_v))
+        if k == len(validation) // 2:
+            checkpoint = online.save_checkpoint(output_dir / "ekf-checkpoint.json", overwrite=True)
+            online = ExtendedKalmanFilter.load_checkpoint(checkpoint)
+            # Continue with the NEXT sample; reset/run would discard restored state.
     np.testing.assert_allclose(online.state.mean, states.states[-1], rtol=0, atol=1e-12)
-    print("Online and batch estimates agree. Saved model:", model_path)
+    print("Checkpoint-resumed online and batch estimates agree. Saved model:", model_path)
 
 
 if __name__ == "__main__":
