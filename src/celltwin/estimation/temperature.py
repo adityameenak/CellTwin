@@ -382,10 +382,10 @@ def fit_thevenin_arrhenius(
         raise ParameterError("initial_guess must be TemperatureDependentParameters or None.")
     starting: dict[str, tuple[float, float]] = {}
     for symbol in symbols:
-        values = [
+        starting_values = [
             float(np.mean(np.atleast_1d(p.get(symbol)))) for p in initial_guess.parameter_sets
         ]
-        fit = fit_arrhenius(initial_guess.temperatures_c, values, reference_temperature_c)
+        fit = fit_arrhenius(initial_guess.temperatures_c, starting_values, reference_temperature_c)
         energy = (
             0.0
             if symbol in constant_in_temperature
@@ -450,7 +450,9 @@ def fit_thevenin_arrhenius(
     def factor(energy_kj: float, x_inv: NDArray[np.float64]) -> NDArray[np.float64]:
         return np.exp(energy_kj * 1000.0 / GAS_CONSTANT * x_inv)
 
-    def predict(item: dict[str, Any], refs: dict[str, Any], energies: dict[str, float]):  # type: ignore[no-untyped-def]
+    def predict(
+        item: dict[str, Any], refs: dict[str, Any], energies: dict[str, float]
+    ) -> NDArray[np.float64]:
         if breakpoints is not None:
             r0_base = np.interp(item["soc"], breakpoints, refs["R0"])
         else:
@@ -458,7 +460,7 @@ def fit_thevenin_arrhenius(
         r0 = r0_base * factor(energies["R0"], item["x"])
         r1 = refs["R1"] * factor(energies["R1"], item["x_mid"])
         c1 = refs["C1"] * factor(energies["C1"], item["x_mid"])
-        polarization = integrate_polarization(
+        polarization: NDArray[np.float64] = integrate_polarization(
             item["time"],
             item["current"],
             r1,
@@ -467,13 +469,16 @@ def fit_thevenin_arrhenius(
             current_interpolation,  # type: ignore[arg-type]
         )
         if has_rc2:
-            polarization = polarization + integrate_polarization(
-                item["time"],
-                item["current"],
-                refs["R2"] * factor(energies["R2"], item["x_mid"]),
-                refs["C2"] * factor(energies["C2"], item["x_mid"]),
-                0.0,
-                current_interpolation,  # type: ignore[arg-type]
+            polarization = np.add(
+                polarization,
+                integrate_polarization(
+                    item["time"],
+                    item["current"],
+                    refs["R2"] * factor(energies["R2"], item["x_mid"]),
+                    refs["C2"] * factor(energies["C2"], item["x_mid"]),
+                    0.0,
+                    current_interpolation,  # type: ignore[arg-type]
+                ),
             )
         model = item["ocv"] - item["current"] * r0 - polarization
         if has_h:
@@ -547,7 +552,6 @@ def fit_thevenin_arrhenius(
         scaled = {s: refs[s] * factor(energies[s], np.asarray(x_inv)) for s in symbols}
         capacity = float(np.interp(temperature_c, cap_t, cap_q))
         common = {
-            "capacity_ah": capacity,
             "hysteresis_v": float(scaled["M"]) if has_h else None,
             "hysteresis_rate": float(scaled["GAMMA"]) if has_h else None,
             "exchange_current_a": float(scaled["I0"]) if has_ct else None,
@@ -562,6 +566,7 @@ def fit_thevenin_arrhenius(
                 np.full(breakpoints.size, float(scaled["C1"])),
                 r2_ohm=np.full(breakpoints.size, float(scaled["R2"])) if has_rc2 else None,
                 c2_farad=np.full(breakpoints.size, float(scaled["C2"])) if has_rc2 else None,
+                capacity_ah=capacity,
                 **common,
             )
         return TheveninParameters(
@@ -570,6 +575,7 @@ def fit_thevenin_arrhenius(
             float(scaled["C1"]),
             r2_ohm=float(scaled["R2"]) if has_rc2 else None,
             c2_farad=float(scaled["C2"]) if has_rc2 else None,
+            capacity_ah=capacity,
             **common,
         )
 

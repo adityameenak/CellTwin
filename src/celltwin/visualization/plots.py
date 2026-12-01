@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
+from matplotlib.ticker import MaxNLocator
 from numpy.typing import ArrayLike, NDArray
 
 from celltwin.data.dataset import CyclingData
@@ -80,7 +81,9 @@ DEFAULT_STYLE: dict[str, Any] = {
 @contextmanager
 def plot_style(overrides: Mapping[str, Any] | None = None) -> Iterator[None]:
     """Context manager applying CellTwin's default style plus ``overrides``."""
-    with plt.rc_context({**DEFAULT_STYLE, **(overrides or {})}):
+    # Matplotlib validates arbitrary rcParam string keys at runtime.
+    style: Any = {**DEFAULT_STYLE, **(overrides or {})}
+    with plt.rc_context(style):
         yield
 
 
@@ -286,7 +289,7 @@ def plot_capacity_vs_cycle(
         ax.set_title(title)
         if len(columns) > 1:
             ax.legend(loc="best")
-        ax.xaxis.get_major_locator().set_params(integer=True)
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
     return fig
 
 

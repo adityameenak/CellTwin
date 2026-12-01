@@ -459,9 +459,9 @@ def generate_cc_cycling_dataset(
     rc_state = np.zeros(parameters.n_rc)
     pieces: list[tuple[NDArray[np.float64], ...]] = []
     for cycle in range(1, n_cycles + 1):
-        for current, duration, stop in plan:
+        for step_current, duration, stop in plan:
             t, i, v, end_state, rc_state = _run_step(
-                model, soc, rc_state, hysteresis, current, duration, step_s, stop
+                model, soc, rc_state, hysteresis, step_current, duration, step_s, stop
             )
             soc, hysteresis, elapsed = (float(x) for x in end_state)
             pieces.append((clock + t, i, v, np.full(t.size, float(cycle))))

@@ -323,7 +323,11 @@ def cycle_statistics(data: CyclingData, method: IntegrationMethod = "trapezoid")
         seg_starts, seg_ends = starts[segment], ends[segment]
         mask = cycles == cycle
 
-        def delta(cumulative: NDArray[np.float64], s=seg_starts, e=seg_ends) -> float:
+        def delta(
+            cumulative: NDArray[np.float64],
+            s: NDArray[np.intp] = seg_starts,
+            e: NDArray[np.intp] = seg_ends,
+        ) -> float:
             return float(np.sum(cumulative[e] - cumulative[s]))
 
         q_dis, q_chg = delta(discharge_ah), delta(charge_ah)

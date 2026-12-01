@@ -242,7 +242,7 @@ def fit_thevenin_soc_dependent(
     if not np.all(ocv_curve.contains(soc)):
         raise ParameterError(
             f"With initial SOC {initial_soc:.4f} and capacity {capacity_ah} Ah the SOC "
-            f"trajectory spans {soc.min():.4f} to {soc.max():.4f}, outside the OCV domain "
+            f"trajectory spans {np.min(soc):.4f} to {np.max(soc):.4f}, outside the OCV domain "
             f"[{ocv_curve.soc_min:g}, {ocv_curve.soc_max:g}]."
         )
     ocv = ocv_curve(soc)
@@ -273,6 +273,7 @@ def fit_thevenin_soc_dependent(
                 initial_hysteresis=initial_hysteresis,
                 temperature_c=temperature_c,
             ).parameters
+        assert isinstance(base, TheveninParameters)
         start = SOCDependentParameters.from_constant(base, breakpoints)
         notes.append("initial values from a constant-parameter fit on the same data")
         user_guess = False
@@ -408,10 +409,12 @@ def fit_thevenin_soc_dependent(
             )
             model_voltage = model_voltage + sc["M"] * state
         if has_charge_transfer:
+            assert cell_temperature is not None
             model_voltage = model_voltage - charge_transfer_overpotential(
                 current, sc["I0"], cell_temperature
             )
         if has_concentration:
+            assert cell_temperature is not None
             diffusion = integrate_diffusion_state(
                 time, current, sc["ILIM"], sc["TAUD"], 0.0, current_interpolation
             )

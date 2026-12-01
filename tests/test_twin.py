@@ -88,3 +88,27 @@ def test_initial_soc_cannot_be_inferred_without_rest(twin, hppc_noisy):
     loaded = hppc_noisy.slice_time(60.0)  # starts with a discharge pulse
     with pytest.raises(ParameterError, match="Cannot infer initial SOC"):
         twin.fit(loaded)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"current_interpolation": "nearest"},
+        {"rest_threshold_a": -1.0},
+        {"rest_threshold_a": float("nan")},
+    ],
+)
+def test_invalid_workflow_settings(options):
+    with pytest.raises(ParameterError):
+        DigitalTwin(3.0, **options)
+
+
+def test_soc_fit_requires_temperature_snapshot(twin, hppc_noise_free):
+    from celltwin import TemperatureDependentParameters, TheveninParameters
+
+    parameters = TheveninParameters(0.015, 0.01, 2000.0, 3.0)
+    twin.set_parameters(parameters=TemperatureDependentParameters([0, 40], [parameters] * 2))
+    with pytest.raises(ParameterError, match="at_temperature"):
+        twin.fit(
+            hppc_noise_free, model="thevenin_soc", initial_soc=1.0, soc_breakpoints=[0.0, 0.5, 1.0]
+        )

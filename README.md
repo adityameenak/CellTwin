@@ -46,6 +46,22 @@ pip install -e ".[dev]"
 
 Runtime dependencies: NumPy, SciPy, pandas and Matplotlib.
 
+## SDK workflow and model reuse
+
+Run `python examples/sdk_quickstart.py --output-dir sdk-output` for a reproducible,
+fully synthetic calibration → save/load → prediction → batch/online EKF workflow.
+It works with an installed package and does not require downloaded datasets.
+
+```python
+cell.save("cell-model.json")  # after setting OCV and fitting or setting parameters
+restored = DigitalTwin.load("cell-model.json")
+```
+
+Snapshots preserve all supported model parameter types, OCV and operating settings.
+They exclude raw data, fit/result history and live EKF state; see
+[the persistence guide](docs/persistence.md). CellTwin remains alpha, with no stable
+1.x API promise. The package includes typing metadata and automated type checks.
+
 ## Quick start
 
 ```python
@@ -386,7 +402,8 @@ Validation against public experimental datasets is a roadmap item.
    online capacity and resistance estimation (dual/joint EKF or recursive least
    squares), a UKF.
 4. **Digital-twin functionality**: sequential ingestion, online recalibration,
-   parameter history, persistent state and serialization, prediction uncertainty.
+   parameter history, persistent filter state, prediction uncertainty. Versioned model
+   serialization is implemented.
 5. **Thermal model**: lumped energy balance with irreversible and entropic heat and
    convection; coupled electrothermal simulation.
 6. **Degradation**: capacity fade and resistance growth, calendar and cycle ageing,

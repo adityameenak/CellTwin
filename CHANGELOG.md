@@ -8,6 +8,16 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- SDK persistence: `DigitalTwin.save` / `DigitalTwin.load` with versioned JSON for
+  all parameter types, OCV, operating settings and calibration provenance. Atomic
+  writes, explicit overwrite, strict format validation and prediction round-trip tests.
+  Model snapshots do not contain raw data, result histories or a running EKF.
+- `py.typed`, package and consumer mypy checks, and a CI job validating the sdist/wheel
+  in a fresh virtual environment outside the source checkout.
+- Standalone `examples/sdk_quickstart.py`, persistence/API compatibility documentation,
+  and expanded API reference. Constructor validation for interpolation and rest threshold;
+  explicit guidance when a temperature model is passed to SOC-only fitting.
+
 - State estimation: `ExtendedKalmanFilter` estimates SOC and every other model state
   (RC voltages, hysteresis, diffusion state) from measured current, voltage and,
   where needed, temperature.

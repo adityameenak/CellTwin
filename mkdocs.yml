@@ -19,6 +19,7 @@ theme:
 nav:
   - Home: index.md
   - Getting started: getting-started.md
+  - Model persistence: persistence.md
   - Data format: data-format.md
   - Datasets:
       - NASA PCoE battery data: datasets/nasa.md

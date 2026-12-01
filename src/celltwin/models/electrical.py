@@ -418,7 +418,7 @@ class TheveninParameters:
 
     def with_values(self, **changes: float | None) -> TheveninParameters:
         """Return a copy with some attributes replaced (validation re-applied)."""
-        return replace(self, **changes)
+        return replace(self, **changes)  # type: ignore[arg-type]  # validated by __post_init__
 
     def get(self, symbol: str) -> float:
         """Return a parameter by its symbol (``"R0"``, ``"R1"``, ``"C1"``, ``"R2"``, ...)."""
@@ -500,7 +500,7 @@ class SOCDependentParameters:
         soc = _readonly(self.soc_breakpoints, "soc_breakpoints")
         if soc.size < 2:
             raise ParameterError("At least two SOC breakpoints are required.")
-        if not np.all(np.isfinite(soc)) or soc.min() < 0.0 or soc.max() > 1.0:
+        if not np.all(np.isfinite(soc)) or np.min(soc) < 0.0 or np.max(soc) > 1.0:
             raise ParameterError("SOC breakpoints must be finite and lie in [0, 1].")
         if np.any(np.diff(soc) <= 0.0):
             raise ParameterError("SOC breakpoints must be strictly increasing.")
@@ -652,7 +652,7 @@ class SOCDependentParameters:
 
     def with_values(self, **changes: ArrayLike | float | None) -> SOCDependentParameters:
         """Return a copy with some attributes replaced (validation re-applied)."""
-        return replace(self, **changes)
+        return replace(self, **changes)  # type: ignore[arg-type]  # validated by __post_init__
 
     def table(self) -> pd.DataFrame:
         """Breakpoint table (soc, element values and time constants)."""
@@ -664,9 +664,14 @@ class SOCDependentParameters:
             "tau1_s": self.tau1_s,
         }
         if self.r2_ohm is not None:
+            assert self.c2_farad is not None
             columns.update(
-                {"r2_ohm": self.r2_ohm, "c2_farad": self.c2_farad, "tau2_s": self.tau2_s}
-            )  # type: ignore[dict-item]
+                {
+                    "r2_ohm": self.r2_ohm,
+                    "c2_farad": self.c2_farad,
+                    "tau2_s": self.r2_ohm * self.c2_farad,
+                }
+            )
         return pd.DataFrame(columns)
 
     def to_dict(self) -> dict[str, Any]:
@@ -1129,7 +1134,9 @@ class TheveninModel:
         limiting_current: Any = getattr(p, "limiting_current_a", None)
         diffusion_time: Any = getattr(p, "diffusion_time_s", None)
         r0: float | NDArray[np.float64]
+        branches: list[tuple[float | NDArray[np.float64], float | NDArray[np.float64]]]
         if isinstance(p, TemperatureDependentParameters):
+            assert temperature is not None
             at_samples = p.evaluate(soc, temperature)
             at_intervals = p.evaluate(
                 0.5 * (soc[:-1] + soc[1:]),
@@ -1177,6 +1184,7 @@ class TheveninModel:
         ocv = self.ocv_curve.evaluate_or_nan(soc)
         overpotential = None
         if exchange_current is not None:
+            assert temperature is not None
             overpotential = charge_transfer_overpotential(current, exchange_current, temperature)
         terminal = ocv + hysteresis_voltage - current * r0 - polarization
         if overpotential is not None:

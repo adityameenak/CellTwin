@@ -9,9 +9,16 @@ correctness and reproducibility come before feature count.
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 pytest                      # run the test suite
+python -m mypy              # package and consumer API type checks
 ruff check . && ruff format --check .   # lint and formatting
 python examples/end_to_end_synthetic.py # full workflow
 ```
+
+Verify the source distribution and wheel with `python scripts/check_distribution.py`.
+This builds a wheel from the sdist, creates a fresh temporary environment, installs
+runtime dependencies and pytest, and runs the tests plus standalone SDK workflow
+outside the checkout. It needs network access to install dependencies. External-data
+tests are explicitly skipped in this distribution check.
 
 Optional documentation tooling: `pip install -e ".[docs]"`, then `mkdocs serve`.
 
