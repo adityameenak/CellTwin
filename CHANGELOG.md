@@ -13,6 +13,9 @@ All notable changes are documented here. The format follows
 - `examples/stanford_aged_capacity.py` and its results page: a check of capacity
   estimation on one ageing cell over eleven check-ups. At the ten aged ones it read
   0.4–2.8 % low while the measured capacity fell 6 %. One cell is not a validation.
+- `examples/stanford_aged_resistance.py`: the parameter tracker on the same cell. Its
+  resistance did not grow, so growth tracking remains untested. With a calibrated
+  hysteresis model and only a discharge OCV curve, capacity read 2.0–4.6 % high.
 
 ## [0.2.0] - 2026-12-03
 

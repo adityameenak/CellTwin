@@ -20,9 +20,9 @@ polarization.
 Done: an extended Kalman filter for SOC and the other model states, with a noise model
 for autocorrelated model error identified from residuals and an optional current-sensor
 offset state; online capacity and fast-resistance estimation (see
-[parameter tracking](parameter-tracking.md)), and a check of capacity on
-[one ageing cell](datasets/stanford_m50t.md). Next: further cells, the cause of the
-low bias found there, resistance on aged cells, and an unscented filter.
+[parameter tracking](parameter-tracking.md)), and a check on
+[one ageing cell](datasets/stanford_m50t.md). Next: a cell whose resistance grows,
+further cells, the capacity bias found there, and an unscented filter.
 
 ## 4. Digital-twin functionality
 Done (see [digital-twin layer](digital-twin.md)): sequential ingestion, recalibration

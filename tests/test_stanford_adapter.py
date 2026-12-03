@@ -236,3 +236,25 @@ def test_real_capacity_over_all_check_ups():
     assert estimated == pytest.approx(
         [4.883, 4.819, 4.663, 4.595, 4.592, 4.598, 4.582, 4.558, 4.514, 4.537, 4.530], abs=0.001
     )
+
+
+@real_stanford
+@pytest.mark.filterwarnings(
+    "ignore::celltwin.exceptions.CellTwinWarning"
+)  # weak fit, noted in docs
+def test_real_tracker_with_a_hysteresis_model(monkeypatch):
+    """Regression of the tracker numbers in docs/datasets/stanford_m50t.md."""
+    monkeypatch.syspath_prepend(str(REPOSITORY / "examples"))
+    example = pytest.importorskip("stanford_aged_resistance")
+    new_c20, new_hppc, _, aged_hppc = FILES
+    new, aged = (example.pulse_test(load_stanford_test(path)) for path in (new_hppc, aged_hppc))
+    cell, noise, _, _ = example.calibrate(
+        new, c20_discharge(new_c20), example.STRUCTURES["hysteresis"]
+    )
+    first, last = (example.track(cell, noise, data) for data in (new, aged))
+    # capacity reads high here, although without hysteresis the same records read low
+    assert first["capacity_ah"] == pytest.approx(4.968, abs=0.003)
+    assert last["capacity_ah"] == pytest.approx(4.813, abs=0.003)
+    assert last["factor"] / first["factor"] == pytest.approx(0.926, abs=0.003)
+    ratios = example.pulse_resistances(aged).r_1s_ohm / example.pulse_resistances(new).r_1s_ohm
+    assert ratios.median() == pytest.approx(0.870, abs=0.002)

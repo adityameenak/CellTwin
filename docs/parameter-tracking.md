@@ -176,9 +176,12 @@ The estimate follows the direction and rough size of a large real change, within
 
 ## Limitations
 
-- **Not validated on aged cells.** The results above come from one new cell. Capacity
-  has been checked on one ageing cell ([Stanford data](datasets/stanford_m50t.md): it
-  read 0.4–2.8 % low at ten aged check-ups); resistance has not been checked.
+- **Not validated on aged cells.** The results above come from one new cell. One ageing
+  cell has been checked ([Stanford data](datasets/stanford_m50t.md)): its resistance did
+  not grow, and capacity read low or high depending on the model.
+- With a hysteresis model, use an OCV curve midway between charge and discharge. On the
+  Stanford cell, where only a discharge curve is available, the tracker's capacity read
+  2.0–4.6 % high.
 - The reported standard deviations are approximate. Consecutive capacity segments
   share a rest point, and voltage-change errors are correlated; both are neglected,
   and the resistance standard deviation understates the real spread.

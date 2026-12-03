@@ -409,10 +409,11 @@ for that, see the experimental results above.
 - Standard errors do not include uncertainty of fixed inputs or model-form error.
 - Dataset adapters: generic CSV, NASA PCoE, McMaster (LG 18650HG2) and Stanford
   M50T only.
-- Online capacity estimation has been checked on one ageing cell only: from pulse
-  tests at ten aged check-ups it read 0.4–2.8 % low while the cell lost 6 % of its
-  capacity ([results](docs/datasets/stanford_m50t.md)). One cell does not validate it.
-  Resistance estimation has not been tested on aged cells.
+- Online capacity and resistance estimation have been checked on one ageing cell only
+  ([results](docs/datasets/stanford_m50t.md)). Capacity from pulse tests read 0.4–2.8 %
+  low without a hysteresis correction and 2.0–4.6 % high with the twin's calibrated
+  hysteresis model, while the cell lost 6 %. Its resistance did not grow, so following
+  resistance growth is still untested.
 - Ageing forecasts are unreliable on the NASA cells.
 - The optional electrochemical models borrow another cell's parameter set and are worse
   than the equivalent-circuit model on the cell tested.
@@ -438,8 +439,8 @@ for that, see the experimental results above.
 3. **State estimation**: an EKF for SOC and the model states is done, with a noise
    model for autocorrelated model error and an optional current-offset state. Online
    capacity (weighted total least squares between rest points) and fast-resistance
-   estimation are done. Next: validation on more ageing cells (so far one, capacity
-   only), a UKF.
+   estimation are done. Next: validation on more ageing cells (so far one, without
+   resistance growth), a UKF.
 4. **Digital-twin functionality**: done: sequential ingestion, recalibration with
    held-out acceptance, parameter history, prediction with uncertainty, model
    serialization and EKF checkpoint/resume. Next: following a cell through its ageing.

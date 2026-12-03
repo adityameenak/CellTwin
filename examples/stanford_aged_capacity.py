@@ -15,6 +15,10 @@ the reference capacity, and an HPPC pulse test with one-hour rests, from which
 * At the first check-up the OCV curve and the reference come from the same test, so
   that row is a consistency check and is left out of the summary statistics.
 
+The estimator here has no hysteresis correction. With a calibrated hysteresis model, as
+:meth:`~celltwin.DigitalTwin.parameter_tracker` uses, the same records read high instead
+of low: see ``stanford_aged_resistance.py``.
+
 This is one cell. It does not test resistance or state-of-charge tracking.
 
 Needs the files listed in ``docs/datasets/stanford_m50t.md``. The first and last

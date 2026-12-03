@@ -2,7 +2,7 @@
 
 Ten 4.85 Ah LG INR21700-M50T cells aged at 23 °C with a driving profile (UDDS) and
 periodically characterized (C/20 discharge, HPPC pulses and impedance). CellTwin uses
-it to check capacity estimation on an **ageing** cell.
+it to check capacity and resistance estimation on an **ageing** cell.
 
 ## Source, licence and citation
 
@@ -55,7 +55,9 @@ check-ups, from cycle 0 to cycle 212.
 - **Estimate**: `CapacityEstimator` on the HPPC test of the same check-up, which holds
   one-hour rests between discharge steps. Each check-up is estimated on its own.
 - **OCV curve**: the first check-up's C/20 discharge, for every check-up.
-- **Prior** 4.85 ± 1.0 Ah; library default settings.
+- **Prior** 4.85 ± 1.0 Ah; library default settings. The estimator has **no hysteresis
+  correction** here. With a calibrated hysteresis model the same records read *high*:
+  see [the tracker with a calibrated model](#resistance-and-the-tracker-with-a-calibrated-model).
 - **Compared with no update**: keeping the new cell's measured 4.903 Ah.
 
 The settings were fixed before the check-up at cycle 212 was looked at, and left
@@ -122,26 +124,117 @@ Even so, all ten aged estimates lie within one stated standard deviation (errors
 the errors share one sign, one cell and one OCV curve, so the ten are far from
 independent.
 
-### Driving data give no estimate
+### Driving data give no capacity estimate
 
 The first ageing record has one rest of 600 s or more (after the charge); its longest
 other pause is 102 s. Capacity needs two rest points, so the estimator returns the
 prior. Under this protocol, capacity could only be updated at check-ups.
 
+## Resistance and the tracker with a calibrated model
+
+`python examples/stanford_aged_resistance.py` (about 3 minutes). This runs the twin's
+parameter tracker, which the capacity results above do not.
+
+- **Model**, calibrated on the first check-up only: 1RC, hysteresis, Butler-Volmer term
+  and an R0(SOC) table (the structure used for the LG HG2 examples), fitted to its HPPC
+  test (10.4 mV RMSE), with its C/20 discharge curve as OCV. The calibration is weakly
+  determined: the fit reports that R0 and the exchange current are almost fully
+  correlated and that the hysteresis rate lies on its lower bound.
+- **Tracker**: library default settings on each check-up's HPPC test.
+- **Resistance reference**: voltage change over current change about 1 s and 10 s after
+  each of 28 pulses, as the median ratio to the same pulse of the first check-up. It
+  comes from the **same records** the estimator reads, and the 1 s value from the same
+  samples, so this is a consistency check, not an independent measurement.
+- The method was fixed before the aged records were run. A follow-up **without
+  hysteresis** was added afterwards, and is labelled as such.
+
+![Resistance change from pulses and estimator, and prediction error](../images/stanford_aged_resistance.png)
+
+### This cell's resistance did not grow
+
+| Check-up | Cycle | Pulses, 1 s | Pulses, 10 s | Estimator | Estimator, no hysteresis (follow-up) |
+|---|---|---|---|---|---|
+| 1 | 0 | 1.000 | 1.000 | 1.000 | 1.000 |
+| 2 | 25 | 0.996 | 0.999 | 1.003 | 0.961 |
+| 3 | 30 | 1.155 | 1.136 | 1.154 | 1.092 |
+| 4 | 37 | 0.920 | 0.933 | 0.937 | 0.843 |
+| 5 | 62 | 0.927 | 0.941 | 0.959 | 0.880 |
+| 6 | 87 | 0.933 | 0.949 | 0.971 | 0.889 |
+| 7 | 112 | 0.961 | 0.973 | 1.001 | 0.906 |
+| 8 | 137 | 0.969 | 0.978 | 1.007 | 0.908 |
+| 9 | 162 | 0.976 | 0.989 | 1.010 | 0.877 |
+| 10 | 187 | 0.977 | 0.988 | 1.016 | 0.907 |
+| 11 | 212 | 0.870 | 0.896 | 0.926 | 0.832 |
+
+(Resistance relative to the first check-up.) The pulses show no growth with ageing: the
+resistance moves up and down between check-ups and ends 10 to 13 % *lower*. The jump at
+check-up 3 is unexplained; median cell temperatures of all records lie between 22.8 and
+23.7 °C. **These data therefore cannot show whether the estimator follows resistance
+growth**, which is what ageing tracking needs.
+
+What they do show, over the ten aged check-ups, against the 1 s pulse ratio:
+
+| | Mean absolute difference | Worst |
+|---|---|---|
+| Estimator | 3.2 % | +6.4 % |
+| Estimator, no hysteresis (follow-up) | 6.1 % | −10.2 % |
+| Assume no change | 6.4 % | +14.9 % |
+
+- The estimator follows the movements between check-ups (correlation 0.98, or 0.94
+  without check-up 3).
+- With hysteresis it reads increasingly above the pulses, from 0 to 6 %; without, 4 to
+  10 % below. The choice of model moves the answer by about as much as the resistance
+  itself moved.
+
+### Capacity from the tracker reads high
+
+With the calibrated hysteresis model, the tracker's capacity at the ten aged check-ups
+was **2.0 to 4.6 % high**, and the error grew with ageing. No update would have been 1.3
+to 6.6 % high, so the tracker was closer at nine of the ten. Without the hysteresis
+correction the same records give the 0.4 to 2.8 % *low* results above.
+
+The files hold only a **discharge** C/20 curve. A symmetric hysteresis term expects the
+OCV curve midway between charge and discharge. Here the rested voltages already sit
+above the curve, and after a discharge the hysteresis correction moves them further up
+before they are read as SOC. Why the effect grows with ageing has not been established.
+
+### Does updating help predict the next check-up?
+
+Voltage predicted open loop for each check-up's HPPC test, with corrections taken from
+the check-up before. Mean RMSE over check-ups 2 to 11:
+
+| Corrections | Hysteresis model | No hysteresis (follow-up) |
+|---|---|---|
+| None (new-cell model) | 27.1 mV | 25.2 mV |
+| Capacity | 19.2 mV | 60.1 mV |
+| Capacity and resistance | 19.4 mV | 59.2 mV |
+
+- Adding the resistance factor made no useful difference, as expected when resistance
+  barely changed.
+- The gain from updating capacity **does not hold up**: with the other model, updating
+  made prediction more than twice as bad, although its capacity estimates were closer to
+  the measured values. Open-loop voltage depends on the OCV curve error as well as on
+  capacity, and the two can compensate. With the hysteresis model, updating was also
+  worse at check-ups 2 and 3.
+
 ## What this does and does not show
 
-It shows that on one cell, while it lost 6 % of its capacity, estimates from pulse tests
-stayed within 3 % of the measured capacity using only the OCV curve measured when the
-cell was new, and were closer than not updating.
+On one cell, while it lost 6 % of its capacity, capacity estimates from pulse tests
+stayed within 5 % of the measured value using only the OCV curve measured when the cell
+was new: reading low by up to 2.8 % without a hysteresis correction, and high by up to
+4.6 % with the twin's calibrated hysteresis model.
 
-It does **not** validate capacity tracking in general:
+It does **not** validate capacity or resistance tracking:
 
-- one cell, ageing under one protocol, 6 % fade;
+- one cell, ageing under one protocol, 6 % fade and no resistance growth;
 - the input is a laboratory pulse test with one-hour rests, not normal use;
-- two segments per check-up, and a consistent bias of unknown cause;
+- the sign and size of the capacity bias, and the resistance factor, depend on the model
+  chosen;
+- the resistance reference comes from the same pulses as the estimate;
 - check-ups were estimated one at a time; combining them over the cell's life was not
   tested;
-- resistance and SOC estimation were not tested on the aged cell.
+- SOC estimation was not tested on the aged cell.
 
-The next step would be other cells of the dataset, to see whether the bias and the
-sensitivity to the settings repeat.
+A useful next test would use a cell whose resistance clearly grows, with an OCV curve
+from both charge and discharge, and a resistance measured separately from the data the
+estimator reads.
