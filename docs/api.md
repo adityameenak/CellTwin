@@ -26,6 +26,10 @@
 
 ::: celltwin.models.temperature
 
+::: celltwin.models.thermal
+
+::: celltwin.models.degradation
+
 ## Estimation
 
 ::: celltwin.estimation.parameter_fitting
@@ -45,6 +49,10 @@
 ::: celltwin.estimation.resistance
 
 ::: celltwin.estimation.prediction
+
+::: celltwin.estimation.thermal_fitting
+
+::: celltwin.estimation.ageing_fitting
 
 ## Visualization
 

@@ -8,6 +8,16 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- Lumped thermal model (`ThermalParameters`, `simulate_temperature`,
+  `heat_generation_w`, `fit_thermal`) and coupled electrothermal simulation
+  (`ElectroThermalModel`). On the LG HG2, median temperature RMSE on test cycles is
+  0.12-0.43 K from the current alone; the fitted values are effective ones for that
+  fixture.
+- Semi-empirical ageing model (`AgeingParameters`, `UsageProfile`, `simulate_ageing`,
+  `fit_ageing`, `forecast_ageing`, `aged_parameters`). On NASA batteries 5, 6, 7 and 18
+  its forecasts are **not reliable**: the fitted power law beats a straight line in 2 of
+  8 capacity forecasts. Calendar, temperature and stress dependence are unvalidated.
+- `examples/lg_hg2_thermal.py`, `examples/nasa_ageing.py` and guides for both models.
 - Digital-twin layer: `DigitalTwin.update` ingests records into a persistent
   `CellHistory` (capacity segments and resistance factor carried between sessions, a
   baseline for state-of-health ratios, factors tied to the parameter set they were

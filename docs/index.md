@@ -9,8 +9,9 @@ identifiability diagnostics, to prediction on independent data.
     CellTwin's model changes with new observations: an extended Kalman filter updates its
     states sample by sample, capacity and resistance are estimated and kept in a history,
     and parameters can be recalibrated on request ([digital-twin layer](digital-twin.md)).
-    It has no thermal or ageing model, and following an ageing cell has not been
-    validated.
+    Separate [thermal](thermal.md) and [ageing](ageing.md) models are not part of the
+    twin; ageing forecasts are not yet reliable, and following an ageing cell has not
+    been validated.
 
 ## Who is it for?
 
