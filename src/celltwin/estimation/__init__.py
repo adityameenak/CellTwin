@@ -9,6 +9,12 @@ from celltwin.estimation.ageing_fitting import (
     forecast_ageing,
 )
 from celltwin.estimation.capacity import CapacityEstimate, CapacityEstimator, CapacitySegment
+from celltwin.estimation.electrochemical_fitting import (
+    ElectrochemicalFitResult,
+    WindowFitResult,
+    fit_electrochemical,
+    fit_stoichiometry_window,
+)
 from celltwin.estimation.metrics import ErrorMetrics, compute_error_metrics
 from celltwin.estimation.ocv_extraction import PseudoOCVResult, pseudo_ocv_from_low_rate_test
 from celltwin.estimation.parameter_fitting import (
@@ -65,6 +71,7 @@ __all__ = [
     "CapacityEstimator",
     "CapacitySegment",
     "EKFNoise",
+    "ElectrochemicalFitResult",
     "ErrorMetrics",
     "ExtendedKalmanFilter",
     "FitResult",
@@ -79,10 +86,13 @@ __all__ = [
     "StateEstimationResult",
     "ThermalFitResult",
     "TrackedSample",
+    "WindowFitResult",
     "breakpoint_name",
     "compute_error_metrics",
     "fit_ageing",
     "fit_arrhenius",
+    "fit_electrochemical",
+    "fit_stoichiometry_window",
     "fit_thermal",
     "fit_thevenin",
     "fit_thevenin_arrhenius",

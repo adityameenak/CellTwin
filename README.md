@@ -46,7 +46,9 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
-Runtime dependencies: NumPy, SciPy, pandas and Matplotlib.
+Runtime dependencies: NumPy, SciPy, pandas and Matplotlib. The optional
+[electrochemical models](docs/electrochemical.md) also need PyBaMM
+(`pip install -e ".[dev,pybamm]"`).
 
 ## SDK workflow and model reuse
 
@@ -371,6 +373,14 @@ sampled every 9–19 s, too coarse to resolve RC dynamics.
   capacity poorly. The fitted power law beats a straight line in 2 of 8 forecasts and
   is worse than assuming no further fade in 3. Do not rely on these forecasts.
 
+### Electrochemical models (optional, PyBaMM)
+
+On the LG HG2 at 25 degC, using a parameter set for a different cell,
+[the single-particle models](docs/electrochemical.md) are worse than the
+equivalent-circuit model. The SPM matches it on one of seven drive cycles and is 1.5 to
+3.6 times worse on the others. The SPMe, despite the lower calibration error, runs out
+of electrolyte early on six of them.
+
 ### Synthetic reference results
 
 In the reference example (1 mV voltage noise), R0, R1 and C1 are recovered within 1 %
@@ -391,8 +401,9 @@ Validation against public experimental datasets is a roadmap item.
 - Standard errors do not include uncertainty of fixed inputs or model-form error.
 - Dataset adapters: generic CSV, NASA PCoE and McMaster (LG 18650HG2) only.
 - Online capacity and resistance estimates have not been validated on aged cells.
-- Ageing forecasts are unreliable on the NASA cells; there are no electrochemical
-  models.
+- Ageing forecasts are unreliable on the NASA cells.
+- The optional electrochemical models borrow another cell's parameter set and are worse
+  than the equivalent-circuit model on the cell tested.
 - SOC estimation is accurate to about 1 % at 10–40 °C on the LG HG2 but 4–7 % at 0 °C
   and below, where the model error is larger.
 - Experimental ECM validation so far covers one cell (LG 18650HG2) from −20 to 40 °C.
@@ -423,8 +434,8 @@ Validation against public experimental datasets is a roadmap item.
    simulation. Next: entropy coefficients, larger temperature rises, use in the twin.
 6. **Degradation**: calendar and cycle power laws with fitting and forecasts are done,
    but the forecasts are not reliable. Next: a multi-condition dataset and better laws.
-7. **Electrochemical models**: PyBaMM integration (SPM, SPMe) and electrochemical
-   parameter estimation.
+7. **Electrochemical models**: optional PyBaMM SPM and SPMe with fitting are done but
+   do not yet predict the tested cell well. Next: a suitable parameter set.
 8. Documentation site, PyPI release and an interactive dashboard.
 
 ## Contributing

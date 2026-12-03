@@ -41,6 +41,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+pybamm = ["pybamm>=26.11"]
 dev = [
     "pytest>=7.4",
     "pytest-cov>=4.1",
@@ -109,3 +110,8 @@ show_error_codes = true
 [[tool.mypy.overrides]]
 module = ["scipy", "scipy.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["pybamm"]
+ignore_missing_imports = true
+follow_imports = "skip"

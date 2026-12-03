@@ -8,6 +8,7 @@ from celltwin import (
     AgeingRecord,
     CellHistory,
     DigitalTwin,
+    ElectrochemicalModel,
     ElectroThermalModel,
     ExtendedKalmanFilter,
     HistoryRecord,
@@ -19,15 +20,19 @@ from celltwin import (
     ThermalParameters,
     UsageProfile,
     fit_ageing,
+    fit_electrochemical,
+    fit_stoichiometry_window,
     fit_thermal,
     forecast_ageing,
     predict_ahead,
     simulate_temperature,
 )
 from celltwin.estimation.ageing_fitting import AgeingFitResult, AgeingForecast
+from celltwin.estimation.electrochemical_fitting import ElectrochemicalFitResult, WindowFitResult
 from celltwin.estimation.parameter_fitting import FitResult
 from celltwin.estimation.parameter_tracking import ParameterTrackingResult
 from celltwin.estimation.thermal_fitting import ThermalFitResult
+from celltwin.models.electrochemical import ElectrochemicalResult
 from celltwin.models.thermal import ElectroThermalResult
 
 
@@ -68,3 +73,13 @@ def check_thermal_and_ageing(cell: DigitalTwin, parameters: ThermalParameters) -
     record = AgeingRecord.from_arrays(usage, [0.01, 0.02])
     assert_type(fit_ageing(record, initial=AgeingParameters()), AgeingFitResult)
     assert_type(forecast_ageing(record, usage), AgeingForecast)
+
+
+def check_electrochemical(cell: DigitalTwin, model: ElectrochemicalModel) -> None:
+    assert_type(model.simulate([0.0, 1.0], [0.0, 1.0], 0.5), ElectrochemicalResult)
+    assert cell.ocv_curve is not None
+    assert_type(fit_stoichiometry_window(model, cell.ocv_curve), WindowFitResult)
+    assert_type(
+        fit_electrochemical(model, [0.0, 1.0], [0.0, 1.0], [3.7, 3.6], initial_soc=0.5),
+        ElectrochemicalFitResult,
+    )

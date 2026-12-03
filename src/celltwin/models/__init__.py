@@ -24,6 +24,12 @@ from celltwin.models.electrical import (
     concentration_overpotential,
     integrate_diffusion_state,
 )
+from celltwin.models.electrochemical import (
+    ElectrochemicalModel,
+    ElectrochemicalParameters,
+    ElectrochemicalResult,
+    StoichiometryWindow,
+)
 from celltwin.models.ocv import OCVCurve
 from celltwin.models.temperature import (
     GAS_CONSTANT,
@@ -50,11 +56,15 @@ __all__ = [
     "CircuitValues",
     "ElectroThermalModel",
     "ElectroThermalResult",
+    "ElectrochemicalModel",
+    "ElectrochemicalParameters",
+    "ElectrochemicalResult",
     "LimitEvent",
     "OCVCurve",
     "OperatingLimits",
     "SOCDependentParameters",
     "SimulationResult",
+    "StoichiometryWindow",
     "TemperatureDependentParameters",
     "TemperatureValues",
     "ThermalParameters",

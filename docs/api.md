@@ -30,6 +30,8 @@
 
 ::: celltwin.models.degradation
 
+::: celltwin.models.electrochemical
+
 ## Estimation
 
 ::: celltwin.estimation.parameter_fitting
@@ -53,6 +55,8 @@
 ::: celltwin.estimation.thermal_fitting
 
 ::: celltwin.estimation.ageing_fitting
+
+::: celltwin.estimation.electrochemical_fitting
 
 ## Visualization
 

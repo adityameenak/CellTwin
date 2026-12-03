@@ -31,6 +31,7 @@ nav:
   - Digital-twin layer: digital-twin.md
   - Thermal model: thermal.md
   - Ageing model: ageing.md
+  - Electrochemical models: electrochemical.md
   - Scientific validation: validation.md
   - API reference: api.md
   - Roadmap: roadmap.md

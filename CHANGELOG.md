@@ -8,6 +8,13 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- Optional electrochemical models (`pip install celltwin[pybamm]`): `ElectrochemicalModel`
+  runs PyBaMM's SPM and SPMe with CellTwin's conventions and adapts a parameter set to a
+  cell; `fit_stoichiometry_window` and `fit_electrochemical` fit it. Runs stop, with NaN
+  voltages, where the electrolyte is depleted. On the LG HG2 at 25 degC with another
+  cell's parameter set they are **worse than the equivalent-circuit model**: the SPM
+  matches it on one of seven drive cycles, and the fitted SPMe cannot finish them.
+- `examples/lg_hg2_electrochemical.py`, a guide, and a CI job that installs PyBaMM.
 - Lumped thermal model (`ThermalParameters`, `simulate_temperature`,
   `heat_generation_w`, `fit_thermal`) and coupled electrothermal simulation
   (`ElectroThermalModel`). On the LG HG2, median temperature RMSE on test cycles is

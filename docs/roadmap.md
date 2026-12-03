@@ -43,8 +43,11 @@ profiles built from the cell history, remaining-useful-life estimates that can b
 trusted.
 
 ## 7. Electrochemical models
-Optional PyBaMM integration (SPM, SPMe) and electrochemical parameter estimation,
-complementing rather than duplicating PyBaMM.
+Done (see [electrochemical models](electrochemical.md)): optional PyBaMM SPM and SPMe,
+adaptation of a parameter set to a cell, and fitting with identifiability diagnostics,
+complementing rather than duplicating PyBaMM. They do not yet predict the tested cell
+well. Next: a parameter set suited to the cell (or measured for it), temperature
+dependence, DFN support.
 
 ## 8. Distribution and interface
 Hosted documentation, PyPI release, interactive Streamlit dashboard, optional Plotly

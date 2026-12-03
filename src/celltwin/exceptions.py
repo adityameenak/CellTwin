@@ -64,3 +64,7 @@ class IdentifiabilityWarning(CellTwinWarning):
 
 class OperatingLimitWarning(CellTwinWarning):
     """Issued when a simulated trajectory leaves its voltage or SOC operating window."""
+
+
+class OptionalDependencyError(CellTwinError, ImportError):
+    """Raised when a feature needs an optional package that is not installed."""

@@ -12,6 +12,7 @@ Main entry points
 * :class:`ParameterTracker` - online resistance and capacity estimation with the filter.
 * :class:`ElectroThermalModel` / :func:`fit_thermal` - lumped thermal model.
 * :func:`fit_ageing` / :func:`forecast_ageing` - semi-empirical ageing.
+* :class:`ElectrochemicalModel` - single-particle models through PyBaMM (optional).
 """
 
 from celltwin.core.history import CellHistory, HistoryRecord
@@ -20,6 +21,10 @@ from celltwin.data.dataset import CyclingData
 from celltwin.data.loader import ColumnMapping, from_dataframe, load_csv
 from celltwin.estimation.ageing_fitting import AgeingRecord, fit_ageing, forecast_ageing
 from celltwin.estimation.capacity import CapacityEstimator
+from celltwin.estimation.electrochemical_fitting import (
+    fit_electrochemical,
+    fit_stoichiometry_window,
+)
 from celltwin.estimation.metrics import ErrorMetrics, compute_error_metrics
 from celltwin.estimation.parameter_fitting import FitResult, fit_thevenin
 from celltwin.estimation.parameter_tracking import ParameterTracker
@@ -45,6 +50,11 @@ from celltwin.models.electrical import (
     TheveninModel,
     TheveninParameters,
 )
+from celltwin.models.electrochemical import (
+    ElectrochemicalModel,
+    ElectrochemicalParameters,
+    StoichiometryWindow,
+)
 from celltwin.models.ocv import OCVCurve
 from celltwin.models.temperature import TemperatureDependentParameters
 from celltwin.models.thermal import (
@@ -66,6 +76,8 @@ __all__ = [
     "DigitalTwin",
     "EKFNoise",
     "ElectroThermalModel",
+    "ElectrochemicalModel",
+    "ElectrochemicalParameters",
     "ErrorMetrics",
     "EvaluationResult",
     "ExtendedKalmanFilter",
@@ -80,6 +92,7 @@ __all__ = [
     "SOCDependentParameters",
     "SimulationResult",
     "StateEstimationResult",
+    "StoichiometryWindow",
     "TemperatureDependentParameters",
     "ThermalParameters",
     "TheveninModel",
@@ -89,6 +102,8 @@ __all__ = [
     "aged_parameters",
     "compute_error_metrics",
     "fit_ageing",
+    "fit_electrochemical",
+    "fit_stoichiometry_window",
     "fit_thermal",
     "fit_thevenin",
     "fit_thevenin_soc_dependent",

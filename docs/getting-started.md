@@ -14,6 +14,8 @@ checkout, begin at the virtual-environment step. For an ordinary installation us
 `pip install .`; the editable dev install above is for contributors.
 
 CellTwin requires Python ≥ 3.11 and depends on NumPy, SciPy, pandas and Matplotlib.
+The [electrochemical models](electrochemical.md) additionally need PyBaMM:
+`pip install -e ".[dev,pybamm]"`.
 
 ## A first calibration
 
