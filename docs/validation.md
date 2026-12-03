@@ -6,8 +6,8 @@
   checks this against analytical solutions and synthetic data with known parameters.
 - **Validation**: do the equations describe real cells? This requires independent
   experimental data. So far it covers **one cell**, the LG 18650HG2
-  ([experimental results](#experimental-data)). Capacity estimation alone has had one
-  check on a second, [aged cell](datasets/stanford_m50t.md).
+  ([experimental results](#experimental-data)). Capacity estimation alone has also been
+  checked on a second, [ageing cell](datasets/stanford_m50t.md).
 
 ## Synthetic data
 
@@ -165,8 +165,9 @@ One cell has been validated so far.
 Online capacity and resistance estimation is checked on the same data
 ([results](parameter-tracking.md#results-on-the-lg-18650hg2-data)): against C/20
 capacity, with an emulated resistance change and across temperatures. On a second
-dataset, capacity was estimated at one [aged check-up](datasets/stanford_m50t.md) of one
-cell: 4.53 ± 0.15 Ah against 4.60 Ah measured. This is one data point, not a validation.
+dataset, capacity was estimated at ten aged check-ups of
+[one ageing cell](datasets/stanford_m50t.md): it read 0.4–2.8 % low while the measured
+capacity fell 6 %. One cell is not a validation.
 
 ### Prediction, thermal, ageing and electrochemical models
 

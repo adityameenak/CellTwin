@@ -179,29 +179,60 @@ FILES = [
 real_stanford = pytest.mark.skipif(
     not all(path.is_file() for path in FILES), reason="Stanford files not downloaded"
 )
+ALL_FILES = [
+    (
+        ROOT / "diagnostic_tests" / f"Diag_{k}" / CAPACITY,
+        ROOT / "diagnostic_tests" / f"Diag_{k}" / HPPC,
+    )
+    for k in range(1, 12)
+]
+real_stanford_all = pytest.mark.skipif(
+    not all(path.is_file() for pair in ALL_FILES for path in pair),
+    reason="Not all eleven Stanford check-ups downloaded",
+)
+
+
+def c20_discharge(path):
+    data = load_stanford_test(path)
+    return pseudo_ocv_from_low_rate_test(
+        data.time_s, data.current_a, data.voltage_v, method="discharge"
+    )
+
+
+def estimate_capacity(path, curve):
+    data = load_stanford_test(path)
+    nominal = STANFORD_M50T_NOMINAL_CAPACITY_AH
+    estimator = CapacityEstimator(
+        TheveninParameters(0.03, 0.02, 1500.0, nominal), curve, prior_std_ah=1.0
+    )
+    for sample in zip(data.time_s, data.current_a, data.voltage_v, strict=True):
+        estimator.step(*map(float, sample))
+    estimator.finalize()
+    return estimator.estimate()
 
 
 @real_stanford
 def test_real_capacity_estimate_follows_the_aged_cell():
     """Regression of the numbers in docs/datasets/stanford_m50t.md."""
-    new_c20, new_hppc, aged_c20, aged_hppc = (load_stanford_test(path) for path in FILES)
-    new, aged = (
-        pseudo_ocv_from_low_rate_test(d.time_s, d.current_a, d.voltage_v, method="discharge")
-        for d in (new_c20, aged_c20)
-    )
+    new_c20, new_hppc, aged_c20, aged_hppc = FILES
+    new, aged = c20_discharge(new_c20), c20_discharge(aged_c20)
     assert new.discharge_capacity_ah == pytest.approx(4.903, abs=0.001)
     assert aged.discharge_capacity_ah == pytest.approx(4.600, abs=0.001)
+    assert estimate_capacity(new_hppc, new.curve).capacity_ah == pytest.approx(4.883, abs=0.001)
+    estimate = estimate_capacity(aged_hppc, new.curve)
+    assert estimate.capacity_ah == pytest.approx(4.530, abs=0.001)
+    assert estimate.std_ah == pytest.approx(0.145, abs=0.001)
 
-    def estimate(data):
-        nominal = STANFORD_M50T_NOMINAL_CAPACITY_AH
-        estimator = CapacityEstimator(
-            TheveninParameters(0.03, 0.02, 1500.0, nominal), new.curve, prior_std_ah=1.0
-        )
-        for sample in zip(data.time_s, data.current_a, data.voltage_v, strict=True):
-            estimator.step(*map(float, sample))
-        estimator.finalize()
-        return estimator.estimate()
 
-    assert estimate(new_hppc).capacity_ah == pytest.approx(4.883, abs=0.001)
-    assert estimate(aged_hppc).capacity_ah == pytest.approx(4.530, abs=0.001)
-    assert estimate(aged_hppc).std_ah == pytest.approx(0.145, abs=0.001)
+@real_stanford_all
+def test_real_capacity_over_all_check_ups():
+    """Regression of the table in docs/datasets/stanford_m50t.md."""
+    new = c20_discharge(ALL_FILES[0][0])
+    measured = [c20_discharge(c20).discharge_capacity_ah for c20, _ in ALL_FILES]
+    estimated = [estimate_capacity(hppc, new.curve).capacity_ah for _, hppc in ALL_FILES]
+    assert measured == pytest.approx(
+        [4.903, 4.838, 4.774, 4.722, 4.706, 4.700, 4.683, 4.660, 4.644, 4.624, 4.600], abs=0.001
+    )
+    assert estimated == pytest.approx(
+        [4.883, 4.819, 4.663, 4.595, 4.592, 4.598, 4.582, 4.558, 4.514, 4.537, 4.530], abs=0.001
+    )

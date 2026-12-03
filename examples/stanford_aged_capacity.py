@@ -1,24 +1,26 @@
-"""Capacity estimation on a new and an aged cell: Stanford INR21700-M50T, cell G1.
+"""Capacity estimation as a cell ages: Stanford INR21700-M50T, cell G1.
 
-Cell G1 was aged with a driving profile and characterized at intervals. This example
-uses the first check-up (``Diag_1``, cycle 0) and the eleventh (``Diag_11``, cycle 212).
-Each has a C/20 discharge, taken as the reference capacity, and an HPPC pulse test with
-one-hour rests, from which :class:`~celltwin.CapacityEstimator` estimates the capacity.
+Cell G1 was aged with a driving profile and characterized eleven times, from cycle 0
+(``Diag_1``) to cycle 212 (``Diag_11``). Each check-up has a C/20 discharge, taken as
+the reference capacity, and an HPPC pulse test with one-hour rests, from which
+:class:`~celltwin.CapacityEstimator` estimates the capacity.
 
-* The OCV curve is the **first** check-up's C/20 discharge, for both check-ups: a twin
-  of the aged cell would only have the curve measured when the cell was new.
+* The OCV curve is the **first** check-up's C/20 discharge, for every check-up: a twin
+  of an aged cell would only have the curve measured when the cell was new.
 * The prior is the 4.85 Ah rating with a 1 Ah standard deviation, and the estimator
-  settings are the library defaults, fixed before the aged data were looked at. The
-  other settings printed are a sensitivity check, not a choice among results.
-* For the new cell the OCV curve and the reference come from the same check-up, so
-  that row is a consistency check. The aged row is the test.
+  settings are the library defaults. Each check-up is estimated on its own. The other
+  settings printed are a sensitivity check, not a choice among results.
+* The estimate is compared with doing nothing: keeping the new cell's measured
+  capacity.
+* At the first check-up the OCV curve and the reference come from the same test, so
+  that row is a consistency check and is left out of the summary statistics.
 
-This is one cell, one aged check-up and two rest-to-rest segments. It does not test
-resistance or state-of-charge tracking on an aged cell.
+This is one cell. It does not test resistance or state-of-charge tracking.
 
-Needs the files listed in ``docs/datasets/stanford_m50t.md``. If the first ageing
-record is also present, the estimator is run on it too. Run from the repository root
-(under a minute, mostly reading the workbooks)::
+Needs the files listed in ``docs/datasets/stanford_m50t.md``. The first and last
+check-ups are required; any others present are included. If the first ageing record is
+also present, the estimator is run on it too. Run from the repository root (under a
+minute, mostly reading the workbooks)::
 
     python examples/stanford_aged_capacity.py
 """
@@ -52,7 +54,9 @@ from celltwin.visualization import COLORS, plot_style
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 DEFAULT_ROOT = REPOSITORY / "datasets" / "external" / "stanford_m50t"
-CHECKUPS = {"new": ("Diag_1", 0), "aged": ("Diag_11", 212)}  # cycles from README.xlsx
+# ageing cycle of each check-up, from the dataset's README.xlsx
+CYCLES = {1: 0, 2: 25, 3: 30, 4: 37, 5: 62, 6: 87, 7: 112, 8: 137, 9: 162, 10: 187, 11: 212}
+FIRST, LAST = 1, 11
 CAPACITY_FILE = "Capacity_test/INR21700_M50T_T23_Aging_0_05C_G1_Channel_3.xlsx"
 HPPC_FILE = "HPPC_test/INR21700_M50T_T23_Aging_HPPC_G1_Channel_3.xlsx"
 AGEING_RECORD = (
@@ -117,42 +121,92 @@ def rest_offsets(data: CyclingData, curve: OCVCurve, capacity_ah: float) -> pd.D
     )
 
 
-def plot(table: pd.DataFrame, new: PseudoOCVResult, aged: PseudoOCVResult, path: Path) -> None:
-    primary = table[(table.settings == "defaults") & (table.ocv_curve == "new")]
+def summarize(runs: pd.DataFrame) -> pd.DataFrame:
+    """Error statistics over the aged check-ups, for each way of estimating."""
+    aged = runs[runs.checkup != FIRST]
+    rows = []
+    for (curve_of, label), group in aged.groupby(["ocv_curve", "settings"], sort=False):
+        distance = (group.estimate_ah - group.reference_ah).abs()
+        slope = np.polyfit(group.cycle, group.error_pct, 1)[0] if len(group) > 2 else np.nan
+        rows.append(
+            {
+                "ocv_curve": curve_of,
+                "settings": label,
+                "check_ups": len(group),
+                "mean_error_pct": group.error_pct.mean(),
+                "rms_error_pct": float(np.sqrt(np.mean(group.error_pct**2))),
+                "worst_error_pct": group.error_pct.loc[group.error_pct.abs().idxmax()],
+                "within_1_std": int((distance <= group.std_ah).sum()),
+                "within_2_std": int((distance <= 2 * group.std_ah).sum()),
+                "error_slope_pct_per_100_cycles": 100 * slope,
+            }
+        )
+    reference = aged[(aged.ocv_curve == "new") & (aged.settings == "defaults")]
+    unchanged = 100.0 * (
+        runs.reference_ah[runs.checkup == FIRST].iloc[0] / reference.reference_ah - 1
+    )
+    rows.append(
+        {
+            "ocv_curve": "-",
+            "settings": "no update (keep new capacity)",
+            "check_ups": len(reference),
+            "mean_error_pct": unchanged.mean(),
+            "rms_error_pct": float(np.sqrt(np.mean(unchanged**2))),
+            "worst_error_pct": unchanged.loc[unchanged.abs().idxmax()],
+        }
+    )
+    return pd.DataFrame(rows)
+
+
+def plot(runs: pd.DataFrame, path: Path) -> None:
+    primary = runs[(runs.settings == "defaults") & (runs.ocv_curve == "new")]
+    unchanged = primary.reference_ah.iloc[0]
     with plot_style():
         fig, (left, right) = plt.subplots(1, 2, figsize=(9.0, 3.6))
-        x = np.arange(len(primary))
         left.errorbar(
-            x + 0.08,
+            primary.cycle,
             primary.estimate_ah,
             yerr=primary.std_ah,
             fmt="s",
-            markersize=8,
-            capsize=4,
+            markersize=6,
+            capsize=3,
             color=COLORS["simulated"],
-            label="estimated from pulse test (±1 std)",
+            label="estimated (±1 std)",
         )
         left.plot(
-            x - 0.08,
+            primary.cycle,
             primary.reference_ah,
-            "o",
-            markersize=8,
+            "o-",
+            markersize=6,
             color=COLORS["measured"],
-            label="measured by C/20 discharge",
+            label="measured (C/20)",
         )
-        left.set_xticks(x, [f"{c} (cycle {CHECKUPS[c][1]})" for c in primary.checkup])
-        left.set_xlim(-0.5, len(primary) - 0.5)
-        left.set_ylim(4.2, 5.3)
         left.set_ylabel("Capacity [Ah]")
         left.set_title("Capacity")
-        left.legend(loc="upper right")
+        left.legend(loc="best")
 
-        soc = np.linspace(0.05, 1.0, 191)
         right.axhline(0.0, color=COLORS["muted"], linewidth=0.8)
-        right.plot(soc, 1000.0 * (aged.curve(soc) - new.curve(soc)), color=COLORS["ink"])
-        right.set_xlabel("State of charge [-]")
-        right.set_ylabel("Aged minus new [mV]")
-        right.set_title("Change of the C/20 discharge curve")
+        right.plot(
+            primary.cycle,
+            primary.error_pct,
+            "s-",
+            markersize=6,
+            color=COLORS["simulated"],
+            label="estimator",
+        )
+        right.plot(
+            primary.cycle,
+            100.0 * (unchanged / primary.reference_ah - 1.0),
+            "^--",
+            markersize=6,
+            color=COLORS["muted"],
+            label="no update",
+        )
+        right.set_ylabel("Error [%]")
+        right.set_title("Error against measured capacity")
+        right.legend(loc="best")
+        for axis in (left, right):
+            axis.set_xlabel("Ageing cycle")
         fig.savefig(path)
     plt.close(fig)
 
@@ -166,92 +220,93 @@ def main() -> None:
         default=REPOSITORY / "examples" / "output" / "stanford_aged_capacity",
     )
     args = parser.parse_args()
-    files = {
-        (checkup, kind): args.data_dir / "diagnostic_tests" / folder / name
-        for checkup, (folder, _) in CHECKUPS.items()
-        for kind, name in (("capacity", CAPACITY_FILE), ("hppc", HPPC_FILE))
-    }
-    missing = [str(path) for path in files.values() if not path.is_file()]
-    if missing:
-        sys.exit("Missing files (see docs/datasets/stanford_m50t.md):\n  " + "\n  ".join(missing))
+    diagnostics = args.data_dir / "diagnostic_tests"
+    available = {}
+    for checkup in CYCLES:
+        pair = (
+            diagnostics / f"Diag_{checkup}" / CAPACITY_FILE,
+            diagnostics / f"Diag_{checkup}" / HPPC_FILE,
+        )
+        if all(path.is_file() for path in pair):
+            available[checkup] = pair
+    if FIRST not in available or LAST not in available:
+        sys.exit(
+            f"The capacity and HPPC files of Diag_{FIRST} and Diag_{LAST} are needed "
+            f"under {diagnostics} (see docs/datasets/stanford_m50t.md)."
+        )
     args.output_dir.mkdir(parents=True, exist_ok=True)
     warnings.simplefilter("ignore", CellTwinWarning)
 
     banner("Stanford INR21700-M50T, cell G1, 23 degC (experimental data, CC BY 4.0)")
     print(f"  citation: {STANFORD_M50T_CITATION}")
-    data = {key: load_stanford_test(path) for key, path in files.items()}
+    print(f"  check-ups found: {len(available)} of {len(CYCLES)}")
+    ocv = {k: c20_discharge(load_stanford_test(files[0])) for k, files in available.items()}
+    hppc = {k: load_stanford_test(files[1]) for k, files in available.items()}
+    new = ocv[FIRST]
 
-    banner("1. Reference: C/20 discharge")
-    ocv = {checkup: c20_discharge(data[checkup, "capacity"]) for checkup in CHECKUPS}
-    new, aged = ocv["new"], ocv["aged"]
-    for checkup, result in ocv.items():
-        folder, cycle = CHECKUPS[checkup]
-        print(
-            f"  {checkup:5s} {folder:8s} cycle {cycle:3d}: {result.discharge_capacity_ah:.3f} Ah"
-        )
-    ratio = aged.discharge_capacity_ah / new.discharge_capacity_ah
-    print(f"  capacity fade {100 * (1 - ratio):.1f} %")
+    banner("1. Reference: C/20 discharge of each check-up")
     soc = np.linspace(0.05, 0.99, 95)
-    change = 1000.0 * (aged.curve(soc) - new.curve(soc))
-    print(
-        f"  aged minus new curve over SOC 0.05-0.99 [mV]: median {np.median(change):+.1f}, "
-        f"range {change.min():+.1f} to {change.max():+.1f}"
-    )
+    for k, result in ocv.items():
+        change = 1000.0 * (result.curve(soc) - new.curve(soc))
+        print(
+            f"  Diag_{k:<2d} cycle {CYCLES[k]:3d}: {result.discharge_capacity_ah:.3f} Ah "
+            f"({100 * (result.discharge_capacity_ah / new.discharge_capacity_ah - 1):+.1f} %), "
+            f"curve minus new: median {np.median(change):+.1f} mV, "
+            f"range {change.min():+.1f} to {change.max():+.1f}"
+        )
 
-    banner("2. Capacity estimated from the pulse tests")
+    banner("2. Capacity estimated from each pulse test")
+    plans = [("new", label) for label in VARIANTS]
+    plans.append(("own", "defaults"))  # diagnostic: a deployed twin would not have it
     rows = []
-    segments = {}
-    runs = [(checkup, "new", label) for label in VARIANTS for checkup in CHECKUPS]
-    runs.append(("aged", "aged", "defaults"))  # diagnostic: not available to a real twin
-    for checkup, curve_of, label in runs:
-        estimator = estimate_capacity(
-            data[checkup, "hppc"], ocv[curve_of].curve, **VARIANTS[label]
-        )
-        estimate = estimator.estimate()
-        reference = ocv[checkup].discharge_capacity_ah
-        rows.append(
-            {
-                "checkup": checkup,
-                "ocv_curve": curve_of,
-                "settings": label,
-                "segments": estimate.n_segments,
-                "rejected_rests": estimator.n_rejected_rests,
-                "reference_ah": reference,
-                "estimate_ah": estimate.capacity_ah,
-                "std_ah": estimate.std_ah,
-                "error_pct": 100.0 * (estimate.capacity_ah / reference - 1.0),
-            }
-        )
-        if label == "defaults" and curve_of == "new":
-            segments[checkup] = [s.charge_ah / s.soc_change for s in estimator.segments]
-    table = pd.DataFrame(rows)
-    table.to_csv(args.output_dir / "capacity_estimates.csv", index=False)
-    print(table.to_string(index=False, float_format=lambda v: f"{v:.3f}"))
-    for checkup, values in segments.items():
-        print(f"  {checkup} segments [Ah]: " + ", ".join(f"{v:.3f}" for v in values))
-    primary = table[(table.settings == "defaults") & (table.ocv_curve == "new")].set_index(
-        "checkup"
-    )
-    estimated_ratio = primary.estimate_ah["aged"] / primary.estimate_ah["new"]
-    print(
-        f"  aged/new capacity: estimated {estimated_ratio:.4f}, measured {ratio:.4f} "
-        f"(fade {100 * (1 - estimated_ratio):.1f} % against {100 * (1 - ratio):.1f} %)"
-    )
+    for curve_of, label in plans:
+        for k in available:
+            curve = new.curve if curve_of == "new" else ocv[k].curve
+            estimator = estimate_capacity(hppc[k], curve, **VARIANTS[label])
+            estimate = estimator.estimate()
+            reference = ocv[k].discharge_capacity_ah
+            rows.append(
+                {
+                    "ocv_curve": curve_of,
+                    "settings": label,
+                    "checkup": k,
+                    "cycle": CYCLES[k],
+                    "segments": estimate.n_segments,
+                    "rejected_rests": estimator.n_rejected_rests,
+                    "at_search_bound": estimate.at_search_bound,
+                    "reference_ah": reference,
+                    "estimate_ah": estimate.capacity_ah,
+                    "std_ah": estimate.std_ah,
+                    "error_pct": 100.0 * (estimate.capacity_ah / reference - 1.0),
+                }
+            )
+    runs = pd.DataFrame(rows)
+    runs.to_csv(args.output_dir / "capacity_estimates.csv", index=False)
+    print(runs.to_string(index=False, float_format=lambda v: f"{v:.3f}"))
 
-    banner("3. How well a one-hour rest reads the OCV curve (new cell's C/20 discharge)")
+    banner("3. Summary over the aged check-ups (the first is left out)")
+    summary = summarize(runs)
+    summary.to_csv(args.output_dir / "summary.csv", index=False)
+    print(summary.to_string(index=False, float_format=lambda v: f"{v:.2f}"))
+
+    banner("4. How well a one-hour rest reads the OCV curve (new cell's C/20 discharge)")
     offsets = pd.concat(
         [
-            rest_offsets(data[c, "hppc"], new.curve, ocv[c].discharge_capacity_ah).assign(
-                checkup=c
-            )
-            for c in CHECKUPS
+            rest_offsets(hppc[k], new.curve, ocv[k].discharge_capacity_ah).assign(checkup=k)
+            for k in available
         ]
     )
     offsets.to_csv(args.output_dir / "rest_offsets.csv", index=False)
-    print(offsets.to_string(index=False, float_format=lambda v: f"{v:.3f}"))
+    for k, group in offsets.groupby("checkup"):
+        middle = group[(group.soc > 0.2) & (group.soc < 0.95)].offset_mv
+        low = group[group.soc <= 0.2].offset_mv
+        print(
+            f"  Diag_{k:<2d} rest minus curve [mV]: SOC 0.2-0.95 {middle.min():.0f} to "
+            f"{middle.max():.0f}; below 0.2 up to {low.max():.0f}"
+        )
 
     record = args.data_dir / AGEING_RECORD
-    banner("4. The ageing (driving) record")
+    banner("5. The ageing (driving) record")
     if not record.is_file():
         print(f"  skipped: {record} not downloaded")
     else:
@@ -270,7 +325,7 @@ def main() -> None:
         )
 
     figure = args.output_dir / "stanford_aged_capacity.png"
-    plot(table, new, aged, figure)
+    plot(runs, figure)
     print(f"\n  figure: {figure}")
 
 

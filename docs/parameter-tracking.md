@@ -176,9 +176,9 @@ The estimate follows the direction and rough size of a large real change, within
 
 ## Limitations
 
-- **No validation on aged cells.** The results above come from one new cell. Capacity
-  has had one check on an aged cell ([Stanford data](datasets/stanford_m50t.md): one
-  cell, one check-up, two segments); resistance has had none.
+- **Not validated on aged cells.** The results above come from one new cell. Capacity
+  has been checked on one ageing cell ([Stanford data](datasets/stanford_m50t.md): it
+  read 0.4–2.8 % low at ten aged check-ups); resistance has not been checked.
 - The reported standard deviations are approximate. Consecutive capacity segments
   share a rest point, and voltage-change errors are correlated; both are neglected,
   and the resistance standard deviation understates the real spread.
