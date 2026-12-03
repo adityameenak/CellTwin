@@ -25,6 +25,7 @@ nav:
       - NASA PCoE battery data: datasets/nasa.md
       - LG 18650HG2 (McMaster): datasets/lg_hg2.md
       - Stanford M50T ageing: datasets/stanford_m50t.md
+      - Samsung 50E ageing: datasets/samsung_50e.md
   - Model theory: theory.md
   - Parameter estimation: parameter-estimation.md
   - State estimation: state-estimation.md

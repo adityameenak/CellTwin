@@ -235,6 +235,5 @@ It does **not** validate capacity or resistance tracking:
   tested;
 - SOC estimation was not tested on the aged cell.
 
-A useful next test would use a cell whose resistance clearly grows, with an OCV curve
-from both charge and discharge, and a resistance measured separately from the data the
-estimator reads.
+A cell whose resistance clearly grew was tested next, with an OCV curve from both
+charge and discharge: see [Samsung 50E ageing data](samsung_50e.md).

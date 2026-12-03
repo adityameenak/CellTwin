@@ -14,8 +14,12 @@ All notable changes are documented here. The format follows
   estimation on one ageing cell over eleven check-ups. At the ten aged ones it read
   0.4–2.8 % low while the measured capacity fell 6 %. One cell is not a validation.
 - `examples/stanford_aged_resistance.py`: the parameter tracker on the same cell. Its
-  resistance did not grow, so growth tracking remains untested. With a calibrated
+  resistance did not grow, so it could not test growth tracking. With a calibrated
   hysteresis model and only a discharge OCV curve, capacity read 2.0–4.6 % high.
+- `examples/samsung_50e_ageing.py` and its results page: resistance and capacity
+  tracking on a cell whose resistance grew about 20 %. The resistance factor followed
+  the growth, as did a model-free step ratio; capacity read about 3 % high with error
+  bars far too narrow. Two ageing cells are not a validation.
 
 ## [0.2.0] - 2026-12-03
 

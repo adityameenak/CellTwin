@@ -13,8 +13,9 @@ The twin follows what the cell has done and predicts the response to a given loa
 does not forecast how the cell will age or warm up: the [ageing](ageing.md) and
 [thermal](thermal.md) models are separate and not connected to it.
 Following an ageing cell has also not been validated: the parameter tracker has been
-checked on [one ageing cell](datasets/stanford_m50t.md), whose resistance did not grow,
-and the twin as a whole not at all.
+checked on only two ageing cells ([Samsung](datasets/samsung_50e.md),
+[Stanford](datasets/stanford_m50t.md)), one record at a time, and the twin as a whole
+not at all.
 
 ## Ingesting records
 

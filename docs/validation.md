@@ -7,7 +7,8 @@
 - **Validation**: do the equations describe real cells? This requires independent
   experimental data. So far it covers **one cell**, the LG 18650HG2
   ([experimental results](#experimental-data)). The parameter tracker has also been
-  checked on a second, [ageing cell](datasets/stanford_m50t.md).
+  checked on two ageing cells ([Samsung](datasets/samsung_50e.md),
+  [Stanford](datasets/stanford_m50t.md)).
 
 ## Synthetic data
 
@@ -164,11 +165,18 @@ One cell has been validated so far.
 
 Online capacity and resistance estimation is checked on the same data
 ([results](parameter-tracking.md#results-on-the-lg-18650hg2-data)): against C/20
-capacity, with an emulated resistance change and across temperatures. On a second
-dataset it ran at ten aged check-ups of [one ageing cell](datasets/stanford_m50t.md)
-that lost 6 % of its capacity: capacity read 0.4–2.8 % low without a hysteresis
-correction and 2.0–4.6 % high with a calibrated hysteresis model, and the resistance did
-not grow. One cell is not a validation.
+capacity, with an emulated resistance change and across temperatures. It has also run
+on two ageing cells:
+
+- [Samsung 50E](datasets/samsung_50e.md), 13 % capacity fade and about 20 % resistance
+  growth: the resistance factor from ageing cycles followed the growth (2.3 % mean
+  difference from 1 s pulses; a model-free step ratio gave 0.9 %), and capacity from
+  check-ups read 3.2 % high on average, outside its stated standard deviation every time.
+- [Stanford M50T](datasets/stanford_m50t.md), 6 % capacity fade, no resistance growth:
+  capacity read 0.4–2.8 % low without a hysteresis correction and 2.0–4.6 % high with a
+  calibrated hysteresis model.
+
+Two cells are not a validation.
 
 ### Prediction, thermal, ageing and electrochemical models
 
