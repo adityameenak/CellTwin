@@ -11,7 +11,8 @@ identifiability diagnostics, to prediction on independent data.
     and parameters can be recalibrated on request ([digital-twin layer](digital-twin.md)).
     Separate [thermal](thermal.md) and [ageing](ageing.md) models are not part of the
     twin; ageing forecasts are not yet reliable, and following an ageing cell has not
-    been validated.
+    been validated: capacity has had one check at one
+    [aged check-up](datasets/stanford_m50t.md).
 
 ## Who is it for?
 

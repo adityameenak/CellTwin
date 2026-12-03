@@ -6,6 +6,14 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `load_stanford_test` reads the capacity, pulse and ageing records of the Stanford
+  INR21700-M50T ageing dataset (CC BY 4.0, downloaded by the user).
+- `examples/stanford_aged_capacity.py` and its results page: the first check of capacity
+  estimation on an aged cell. One cell and one aged check-up: 4.53 ± 0.15 Ah against
+  4.60 Ah measured, with an error bar that is probably too small.
+
 ## [0.2.0] - 2026-12-03
 
 Not published to PyPI.

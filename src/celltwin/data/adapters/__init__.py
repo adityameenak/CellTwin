@@ -26,6 +26,13 @@ from celltwin.data.adapters.nasa import (
     load_nasa_battery,
     matlab_datevec_to_datetime,
 )
+from celltwin.data.adapters.stanford import (
+    STANFORD_M50T_CITATION,
+    STANFORD_M50T_DATASET_URL,
+    STANFORD_M50T_LICENSE,
+    STANFORD_M50T_NOMINAL_CAPACITY_AH,
+    load_stanford_test,
+)
 
 __all__ = [
     "LG_HG2_CITATION",
@@ -38,12 +45,17 @@ __all__ = [
     "NASA_DOWNLOAD_URL",
     "NASA_RATED_CAPACITY_AH",
     "NASA_REPOSITORY_URL",
+    "STANFORD_M50T_CITATION",
+    "STANFORD_M50T_DATASET_URL",
+    "STANFORD_M50T_LICENSE",
+    "STANFORD_M50T_NOMINAL_CAPACITY_AH",
     "NASABatteryRecord",
     "NASAOperation",
     "find_test",
     "list_tests",
     "load_mcmaster_test",
     "load_nasa_battery",
+    "load_stanford_test",
     "matlab_datevec_to_datetime",
     "parse_test_filename",
 ]

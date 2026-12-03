@@ -208,7 +208,7 @@ Further detail: [`docs/theory.md`](docs/theory.md),
 | Area | Capabilities |
 |---|---|
 | Data | CSV/DataFrame import, configurable column mapping, unit conversion (time, current, voltage, capacity, temperature, absolute timestamps), sign-convention conversion, validation report (missing values, duplicates, non-monotonic time, gaps, implausible ranges), standardized `CyclingData` representation |
-| Dataset adapters | LG 18650HG2 / McMaster format (`.mat`): C/20, HPPC and drive-cycle tests as `CyclingData`, with documented handling of repeated timestamps ([docs](docs/datasets/lg_hg2.md)). NASA PCoE Li-ion Battery Data Set (`.mat`): charge/discharge operations as `CyclingData`, capacity and EIS (Re, Rct) summaries. Raw data are downloaded by the user, never redistributed ([docs](docs/datasets/nasa.md)) |
+| Dataset adapters | LG 18650HG2 / McMaster format (`.mat`): C/20, HPPC and drive-cycle tests as `CyclingData`, with documented handling of repeated timestamps ([docs](docs/datasets/lg_hg2.md)). NASA PCoE Li-ion Battery Data Set (`.mat`): charge/discharge operations as `CyclingData`, capacity and EIS (Re, Rct) summaries. Raw data are downloaded by the user, never redistributed ([docs](docs/datasets/nasa.md)). Stanford INR21700-M50T ageing dataset (`.xlsx`, not in v0.2.0): capacity and pulse tests as `CyclingData` ([docs](docs/datasets/stanford_m50t.md)) |
 | Preprocessing | Charge/discharge/rest identification, step labelling, Coulomb counting (trapezoid / zero-order hold), charge and discharge throughput, capacity to a voltage cut-off, per-cycle capacity, energy, Coulombic and energy efficiency |
 | Models | Thevenin ECM with one or two RC branches, optional one-state hysteresis an optional Butler-Volmer charge-transfer overpotential (current-dependent resistance) and an optional concentration (diffusion) overpotential; constant, SOC-dependent (look-up table) or temperature-dependent (piecewise-Arrhenius, scheduled on measured cell temperature) parameters; user-supplied OCV-SOC curve (PCHIP or linear), exact solver for irregular sampling, voltage/SOC operating limits with warn/stop/raise behaviour |
 | Estimation | Pseudo-OCV extraction from low-rate (C/20) discharge/charge tests. R0, R1, C1, R2, C2, hysteresis magnitude and rate, exchange current I0, limiting current and diffusion time constant, and initial SOC by bounded least squares; SOC-dependent tables with optional smoothness penalty; Arrhenius analysis and a global Arrhenius fit across temperatures; standard errors, correlations, identifiability warnings; RMSE, MAE, max error, bias |
@@ -407,8 +407,12 @@ for that, see the experimental results above.
 - Capacity and OCV must be known from separate tests.
 - Calibration assumes the record starts relaxed.
 - Standard errors do not include uncertainty of fixed inputs or model-form error.
-- Dataset adapters: generic CSV, NASA PCoE and McMaster (LG 18650HG2) only.
-- Online capacity and resistance estimates have not been validated on aged cells.
+- Dataset adapters: generic CSV, NASA PCoE, McMaster (LG 18650HG2) and Stanford
+  M50T only.
+- Online capacity estimation has had one check on an aged cell: 4.53 ± 0.15 Ah against
+  4.60 Ah measured, from a pulse test of one cell at one check-up
+  ([results](docs/datasets/stanford_m50t.md)). That is not a validation, and the error
+  bar is probably too small. Resistance estimation has not been tested on aged cells.
 - Ageing forecasts are unreliable on the NASA cells.
 - The optional electrochemical models borrow another cell's parameter set and are worse
   than the equivalent-circuit model on the cell tested.
@@ -434,10 +438,11 @@ for that, see the experimental results above.
 3. **State estimation**: an EKF for SOC and the model states is done, with a noise
    model for autocorrelated model error and an optional current-offset state. Online
    capacity (weighted total least squares between rest points) and fast-resistance
-   estimation are done. Next: validation on aged cells, a UKF.
+   estimation are done. Next: validation across ageing check-ups and cells (so far one
+   aged check-up for capacity), a UKF.
 4. **Digital-twin functionality**: done: sequential ingestion, recalibration with
    held-out acceptance, parameter history, prediction with uncertainty, model
-   serialization and EKF checkpoint/resume. Next: validation on an ageing cell.
+   serialization and EKF checkpoint/resume. Next: following a cell through its ageing.
 5. **Thermal model**: done: lumped energy balance, fitting and coupled electrothermal
    simulation. Next: entropy coefficients, larger temperature rises, use in the twin.
 6. **Degradation**: calendar and cycle power laws with fitting and forecasts are done,

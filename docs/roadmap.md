@@ -20,15 +20,16 @@ polarization.
 Done: an extended Kalman filter for SOC and the other model states, with a noise model
 for autocorrelated model error identified from residuals and an optional current-sensor
 offset state; online capacity and fast-resistance estimation (see
-[parameter tracking](parameter-tracking.md)). Next: validation of those estimates on
-aged cells, and an unscented filter.
+[parameter tracking](parameter-tracking.md)), and a first check of capacity on one
+[aged check-up](datasets/stanford_m50t.md). Next: all check-ups of that cell and further
+cells, resistance on aged cells, and an unscented filter.
 
 ## 4. Digital-twin functionality
 Done (see [digital-twin layer](digital-twin.md)): sequential ingestion, recalibration
 accepted only if it predicts a separate record better, persistent parameter history and
 prediction with uncertainty, with model serialization and EKF checkpoint/resume (see
-[persistence](persistence.md)). Next: validation on an ageing cell, better-calibrated
-prediction bands in the cold.
+[persistence](persistence.md)). Next: following a cell through its ageing,
+better-calibrated prediction bands in the cold.
 
 ## 5. Thermal modelling
 Done (see [thermal model](thermal.md)): lumped energy balance with irreversible and

@@ -12,7 +12,8 @@ CellTwin does this at three levels:
 The twin follows what the cell has done and predicts the response to a given load. It
 does not forecast how the cell will age or warm up: the [ageing](ageing.md) and
 [thermal](thermal.md) models are separate and not connected to it.
-Following an ageing cell has also not been validated on aged-cell data.
+Following an ageing cell has also not been validated: capacity estimation has had one
+check at one [aged check-up](datasets/stanford_m50t.md), and the twin as a whole none.
 
 ## Ingesting records
 

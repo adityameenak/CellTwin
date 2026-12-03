@@ -33,6 +33,7 @@ def main() -> None:
         env["MPLBACKEND"] = "Agg"
         env["CELLTWIN_NASA_DIR"] = str(work / "no-external-data")
         env["CELLTWIN_LG_HG2_DIR"] = str(work / "no-external-data")
+        env["CELLTWIN_STANFORD_DIR"] = str(work / "no-external-data")
         # Default build creates an sdist, then builds the wheel from that sdist.
         run(sys.executable, "-m", "build", "--outdir", str(work / "dist"), cwd=root, env=env)
         (wheel,) = (work / "dist").glob("*.whl")

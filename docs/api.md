@@ -22,6 +22,8 @@
 
 ::: celltwin.data.adapters.nasa
 
+::: celltwin.data.adapters.stanford
+
 ## Models
 
 ::: celltwin.models.ocv
