@@ -5,13 +5,12 @@ models from experimental cycling data. Its scope runs from data ingestion and
 validation, through equivalent-circuit simulation and parameter estimation with
 identifiability diagnostics, to prediction on independent data.
 
-!!! note "Status: v0.1.0"
-    In v0.1 CellTwin provides a **calibrated model whose states can be estimated
-    online**. Parameters are estimated offline and then held fixed; an extended Kalman
-    filter updates SOC and the other model states from new measurements, and total
-    capacity and fast resistance can be [tracked online](parameter-tracking.md). Online
-    recalibration and parameter history, which a full digital twin also needs, are on
-    the [roadmap](roadmap.md).
+!!! note "Status: v0.1.0 (alpha)"
+    CellTwin's model changes with new observations: an extended Kalman filter updates its
+    states sample by sample, capacity and resistance are estimated and kept in a history,
+    and parameters can be recalibrated on request ([digital-twin layer](digital-twin.md)).
+    It has no thermal or ageing model, and following an ageing cell has not been
+    validated.
 
 ## Who is it for?
 

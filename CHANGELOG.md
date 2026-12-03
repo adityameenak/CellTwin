@@ -8,12 +8,24 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- Digital-twin layer: `DigitalTwin.update` ingests records into a persistent
+  `CellHistory` (capacity segments and resistance factor carried between sessions, a
+  baseline for state-of-health ratios, factors tied to the parameter set they were
+  measured against); `DigitalTwin.recalibrate` adopts refitted parameters only if they
+  predict a separate record better, with `rollback`; `predict_ahead` gives voltage, SOC
+  and cut-off-time quantiles from the filter's estimate.
+- `ParameterTracker(resistance_baseline=...)` and
+  `CapacityEstimator(previous_segments=...)`.
+- `examples/lg_hg2_digital_twin.py` and a digital-twin guide.
+  On one new LG cell the prediction bands are too narrow, badly so in the cold; nothing
+  has been validated on an ageing cell.
 - Online parameter tracking (`ParameterTracker`, `DigitalTwin.parameter_tracker`):
   `CapacityEstimator` measures total capacity from counted charge between rested-OCV
   readings by weighted total least squares; `ResistanceEstimator` measures a factor on
   R0 plus the Butler-Volmer drop from voltage changes over 1 s windows. Corrections go
   to the filter through `ExtendedKalmanFilter.set_parameter_corrections`; the tracker
-  applies capacity by default and resistance only with `apply_resistance=True`.
+  applies capacity by default and resistance only relative to a baseline or with
+  `apply_resistance=True`.
 - `examples/lg_hg2_parameter_tracking.py` and a parameter-tracking guide.
 
 ### Changed

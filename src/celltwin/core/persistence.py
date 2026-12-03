@@ -6,6 +6,7 @@ model for prediction and creating a new estimator, not an in-progress EKF sessio
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -74,6 +75,12 @@ def _parameter_document(parameters: Parameters) -> dict[str, Any]:
         "kind": "constant" if isinstance(parameters, TheveninParameters) else "soc",
         "values": parameters.to_dict(),
     }
+
+
+def parameter_hash(parameters: Parameters) -> str:
+    """SHA-256 digest identifying a parameter set by its values."""
+    payload = json.dumps(_parameter_document(parameters), sort_keys=True, allow_nan=False)
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def _numeric_tree(value: Any) -> None:

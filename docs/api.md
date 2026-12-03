@@ -4,6 +4,8 @@
 
 ::: celltwin.core.twin
 
+::: celltwin.core.history
+
 ## Data
 
 ::: celltwin.data.dataset
@@ -41,6 +43,8 @@
 ::: celltwin.estimation.capacity
 
 ::: celltwin.estimation.resistance
+
+::: celltwin.estimation.prediction
 
 ## Visualization
 
