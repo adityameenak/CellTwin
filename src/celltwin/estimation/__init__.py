@@ -1,5 +1,13 @@
 """Parameter estimation and model-error metrics."""
 
+from celltwin.estimation.ageing_fitting import (
+    AGEING_SYMBOLS,
+    AgeingFitResult,
+    AgeingForecast,
+    AgeingRecord,
+    fit_ageing,
+    forecast_ageing,
+)
 from celltwin.estimation.capacity import CapacityEstimate, CapacityEstimator, CapacitySegment
 from celltwin.estimation.metrics import ErrorMetrics, compute_error_metrics
 from celltwin.estimation.ocv_extraction import PseudoOCVResult, pseudo_ocv_from_low_rate_test
@@ -39,12 +47,17 @@ from celltwin.estimation.temperature import (
     fit_arrhenius,
     fit_thevenin_arrhenius,
 )
+from celltwin.estimation.thermal_fitting import ThermalFitResult, fit_thermal, measured_heat_w
 
 __all__ = [
+    "AGEING_SYMBOLS",
     "DEFAULT_BOUNDS",
     "FITTABLE_PARAMETERS",
     "SCALAR_SYMBOLS",
     "SOC_DEPENDENT_SYMBOLS",
+    "AgeingFitResult",
+    "AgeingForecast",
+    "AgeingRecord",
     "ArrheniusFit",
     "ArrheniusModelFit",
     "CalibrationRecord",
@@ -64,13 +77,18 @@ __all__ = [
     "ResistanceEstimator",
     "StateEstimate",
     "StateEstimationResult",
+    "ThermalFitResult",
     "TrackedSample",
     "breakpoint_name",
     "compute_error_metrics",
+    "fit_ageing",
     "fit_arrhenius",
+    "fit_thermal",
     "fit_thevenin",
     "fit_thevenin_arrhenius",
     "fit_thevenin_soc_dependent",
+    "forecast_ageing",
+    "measured_heat_w",
     "predict_ahead",
     "pseudo_ocv_from_low_rate_test",
     "soc_from_rest_voltage",

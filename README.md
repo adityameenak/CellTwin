@@ -11,8 +11,9 @@ diagnostics, and prediction on independent data.
 > Kalman filter updates its states, capacity and resistance are
 > [tracked](docs/parameter-tracking.md) and kept in a history, and parameters can be
 > [recalibrated on request](docs/digital-twin.md), with predictions that carry
-> uncertainty. There is no thermal or ageing model yet, and following an ageing cell has
-> not been validated.
+> uncertainty. Separate [thermal](docs/thermal.md) and [ageing](docs/ageing.md) models
+> are available but not part of the twin; ageing forecasts are not yet reliable, and
+> following an ageing cell has not been validated.
 
 ---
 
@@ -360,6 +361,16 @@ sampled every 9–19 s, too coarse to resolve RC dynamics.
 *Capacity fade of NASA batteries 5, 6, 7 and 18 at 24 °C. Data: B. Saha and K. Goebel
 (2007), "Battery Data Set", NASA Prognostics Data Repository, NASA Ames Research Center.*
 
+### Thermal and ageing models
+
+- **Temperature (LG HG2, -20 to 40 degC):** from the current alone, the coupled
+  [thermal model](docs/thermal.md) has a median RMSE of 0.12-0.43 K on test cycles,
+  against 0.42-1.89 K for assuming the cell stays at ambient. Temperature rises there
+  are only 1-4 K, and the fitted values describe that fixture, not the cell material.
+- **Ageing (NASA batteries 5, 6, 7, 18):** the [ageing model](docs/ageing.md) forecasts
+  capacity poorly. The fitted power law beats a straight line in 2 of 8 forecasts and
+  is worse than assuming no further fade in 3. Do not rely on these forecasts.
+
 ### Synthetic reference results
 
 In the reference example (1 mV voltage noise), R0, R1 and C1 are recovered within 1 %
@@ -373,13 +384,14 @@ Validation against public experimental datasets is a roadmap item.
 - One or two RC branches; parameters may depend on SOC and temperature but not on
   age. Current dependence is limited to a symmetric Butler-Volmer term with a scalar
   exchange current and a one-time-constant concentration overpotential.
-- Temperature is a measured input; there is no thermal model to predict it.
+- The digital twin takes temperature as a measured input. The thermal model is
+  standalone and has been tested only for rises of a few kelvin on one cell.
 - Capacity and OCV must be known from separate tests.
 - Calibration assumes the record starts relaxed.
 - Standard errors do not include uncertainty of fixed inputs or model-form error.
 - Dataset adapters: generic CSV, NASA PCoE and McMaster (LG 18650HG2) only.
-- State estimation covers states and a current-sensor offset (EKF); there is no online
-  parameter or capacity estimation, and no degradation, thermal or electrochemical
+- Online capacity and resistance estimates have not been validated on aged cells.
+- Ageing forecasts are unreliable on the NASA cells; there are no electrochemical
   models.
 - SOC estimation is accurate to about 1 % at 10–40 °C on the LG HG2 but 4–7 % at 0 °C
   and below, where the model error is larger.
@@ -407,10 +419,10 @@ Validation against public experimental datasets is a roadmap item.
 4. **Digital-twin functionality**: done: sequential ingestion, recalibration with
    held-out acceptance, parameter history, prediction with uncertainty, model
    serialization and EKF checkpoint/resume. Next: validation on an ageing cell.
-5. **Thermal model**: lumped energy balance with irreversible and entropic heat and
-   convection; coupled electrothermal simulation.
-6. **Degradation**: capacity fade and resistance growth, calendar and cycle ageing,
-   RUL with uncertainty.
+5. **Thermal model**: done: lumped energy balance, fitting and coupled electrothermal
+   simulation. Next: entropy coefficients, larger temperature rises, use in the twin.
+6. **Degradation**: calendar and cycle power laws with fitting and forecasts are done,
+   but the forecasts are not reliable. Next: a multi-condition dataset and better laws.
 7. **Electrochemical models**: PyBaMM integration (SPM, SPMe) and electrochemical
    parameter estimation.
 8. Documentation site, PyPI release and an interactive dashboard.

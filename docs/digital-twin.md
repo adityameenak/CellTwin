@@ -9,8 +9,9 @@ CellTwin does this at three levels:
 | Capacity and resistance factor | every record, kept in a history | `DigitalTwin.update` |
 | Circuit parameters | only on request, and only if better | `DigitalTwin.recalibrate` |
 
-There is no thermal or ageing model: CellTwin follows what the cell has done and
-predicts the response to a given load, but it does not forecast how the cell will age.
+The twin follows what the cell has done and predicts the response to a given load. It
+does not forecast how the cell will age or warm up: the [ageing](ageing.md) and
+[thermal](thermal.md) models are separate and not connected to it.
 Following an ageing cell has also not been validated on aged-cell data.
 
 ## Ingesting records
@@ -220,7 +221,7 @@ changed R0 alone is not evidence of ageing.
 
 ## Limitations
 
-- No validation on an ageing cell; no thermal or ageing model.
+- No validation on an ageing cell; no thermal or ageing model inside the twin.
 - Prediction bands are not calibrated, above all in the cold.
 - The reported capacity and resistance uncertainties are too small.
 - Logging gaps are integrated across by the filter.

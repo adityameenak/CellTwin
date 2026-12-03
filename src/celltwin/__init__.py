@@ -10,12 +10,15 @@ Main entry points
 * :func:`fit_thevenin` - nonlinear least-squares parameter estimation.
 * :class:`ExtendedKalmanFilter` - online SOC and state estimation from measurements.
 * :class:`ParameterTracker` - online resistance and capacity estimation with the filter.
+* :class:`ElectroThermalModel` / :func:`fit_thermal` - lumped thermal model.
+* :func:`fit_ageing` / :func:`forecast_ageing` - semi-empirical ageing.
 """
 
 from celltwin.core.history import CellHistory, HistoryRecord
 from celltwin.core.twin import DigitalTwin, EvaluationResult, RecalibrationReport
 from celltwin.data.dataset import CyclingData
 from celltwin.data.loader import ColumnMapping, from_dataframe, load_csv
+from celltwin.estimation.ageing_fitting import AgeingRecord, fit_ageing, forecast_ageing
 from celltwin.estimation.capacity import CapacityEstimator
 from celltwin.estimation.metrics import ErrorMetrics, compute_error_metrics
 from celltwin.estimation.parameter_fitting import FitResult, fit_thevenin
@@ -28,6 +31,13 @@ from celltwin.estimation.state_estimation import (
     ExtendedKalmanFilter,
     StateEstimationResult,
 )
+from celltwin.estimation.thermal_fitting import fit_thermal, measured_heat_w
+from celltwin.models.degradation import (
+    AgeingParameters,
+    UsageProfile,
+    aged_parameters,
+    simulate_ageing,
+)
 from celltwin.models.electrical import (
     OperatingLimits,
     SimulationResult,
@@ -37,16 +47,25 @@ from celltwin.models.electrical import (
 )
 from celltwin.models.ocv import OCVCurve
 from celltwin.models.temperature import TemperatureDependentParameters
+from celltwin.models.thermal import (
+    ElectroThermalModel,
+    ThermalParameters,
+    heat_generation_w,
+    simulate_temperature,
+)
 
 __version__ = "0.1.0"
 
 __all__ = [
+    "AgeingParameters",
+    "AgeingRecord",
     "CapacityEstimator",
     "CellHistory",
     "ColumnMapping",
     "CyclingData",
     "DigitalTwin",
     "EKFNoise",
+    "ElectroThermalModel",
     "ErrorMetrics",
     "EvaluationResult",
     "ExtendedKalmanFilter",
@@ -62,13 +81,23 @@ __all__ = [
     "SimulationResult",
     "StateEstimationResult",
     "TemperatureDependentParameters",
+    "ThermalParameters",
     "TheveninModel",
     "TheveninParameters",
+    "UsageProfile",
     "__version__",
+    "aged_parameters",
     "compute_error_metrics",
+    "fit_ageing",
+    "fit_thermal",
     "fit_thevenin",
     "fit_thevenin_soc_dependent",
+    "forecast_ageing",
     "from_dataframe",
+    "heat_generation_w",
     "load_csv",
+    "measured_heat_w",
     "predict_ahead",
+    "simulate_ageing",
+    "simulate_temperature",
 ]

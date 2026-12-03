@@ -823,12 +823,16 @@ def _diagnose(
     time: NDArray[np.float64],
     log_names: frozenset[str],
     tau_s: float | NDArray[np.float64] | None,
+    units: Mapping[str, str] = PARAMETER_UNITS,
+    response: tuple[str, float, str] = ("voltage", 1e3, "mV"),
 ) -> tuple[dict[str, ParameterEstimate], IdentifiabilityDiagnostics]:
     """Uncertainty and identifiability from the data-residual Jacobian.
 
     ``values``, ``initial`` and ``bounds`` are keyed by parameter name; ``log_names``
     lists names optimized as logarithms; ``tau_s`` is the RC time constant(s) to check
-    against the sampling interval and record length (None to skip).
+    against the sampling interval and record length (None to skip). ``units`` maps symbols
+    to units, and ``response`` describes the fitted quantity for messages: its name, the
+    factor to a display unit and that unit.
     """
     n_samples, n_params = jacobian.shape
     dof = n_samples - n_params
@@ -902,7 +906,7 @@ def _diagnose(
         estimate = ParameterEstimate(
             name=name,
             value=value,
-            unit=PARAMETER_UNITS[parameter_symbol(name)],
+            unit=units[parameter_symbol(name)],
             standard_error=float(std_error),
             initial_value=float(initial[name]),
             lower_bound=float(bounds[name][0]),
@@ -929,8 +933,9 @@ def _diagnose(
             effect = np.log(1.1) * rms_sensitivity[k]
             if effect < max(0.1 * rmse, 1e-6):
                 messages.append(
-                    f"A 10% change in {name} alters the predicted voltage by only "
-                    f"{1e3 * effect:.3g} mV RMS; the data carry little information about it."
+                    f"A 10% change in {name} alters the predicted {response[0]} by only "
+                    f"{response[1] * effect:.3g} {response[2]} RMS; the data carry little "
+                    "information about it."
                 )
 
     if tau_s is not None:

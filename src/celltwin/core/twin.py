@@ -15,9 +15,11 @@ What updates from new observations
 :func:`celltwin.predict_ahead` predicts voltage and SOC with uncertainty from the
 filter's estimate.
 
-Limits: there is no thermal or ageing model, so nothing forecasts how the cell will
-change; following an ageing cell has not been validated on aged-cell data; and
-prediction bands are only as good as the noise model behind them.
+Limits: the twin has no thermal or ageing model inside it (those in
+:mod:`celltwin.models.thermal` and :mod:`celltwin.models.degradation` are standalone),
+so it does not forecast how the cell will change; following an ageing cell has not been
+validated on aged-cell data; and prediction bands are only as good as the noise model
+behind them.
 """
 
 from __future__ import annotations
@@ -1070,7 +1072,7 @@ class DigitalTwin:
             )
         lines.append(
             "  status: states can be estimated online (EKF); capacity and fast resistance "
-            "can be tracked; circuit parameters change only through recalibrate(); no "
-            "thermal or ageing model"
+            "can be tracked; circuit parameters change only through recalibrate(); thermal "
+            "and ageing models are not part of the twin"
         )
         return "\n".join(lines)

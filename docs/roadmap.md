@@ -30,13 +30,17 @@ prediction with uncertainty, with model serialization and EKF checkpoint/resume 
 prediction bands in the cold.
 
 ## 5. Thermal modelling
-Lumped energy balance with irreversible (Joule and overpotential) heat, reversible
-entropic heat, and convective transfer; temperature-dependent electrical parameters;
-coupled electrothermal simulation.
+Done (see [thermal model](thermal.md)): lumped energy balance with irreversible and
+optional entropic heat, fitting with identifiability diagnostics, and coupled
+electrothermal simulation. Next: measured entropy coefficients and ambient temperature,
+large temperature rises, a core-surface two-node model, use inside the digital twin.
 
 ## 6. Degradation modelling
-Capacity fade and resistance growth; calendar and cycle ageing; temperature
-dependence; remaining-useful-life estimation with uncertainty.
+Done (see [ageing model](ageing.md)): calendar and cycle power laws with stress factors,
+fitting, and forecasts with bootstrap bands. Forecasts are not reliable on the NASA
+cells. Next: a multi-condition ageing dataset, laws that can represent knees, usage
+profiles built from the cell history, remaining-useful-life estimates that can be
+trusted.
 
 ## 7. Electrochemical models
 Optional PyBaMM integration (SPM, SPMe) and electrochemical parameter estimation,
