@@ -8,6 +8,21 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- Online parameter tracking (`ParameterTracker`, `DigitalTwin.parameter_tracker`):
+  `CapacityEstimator` measures total capacity from counted charge between rested-OCV
+  readings by weighted total least squares; `ResistanceEstimator` measures a factor on
+  R0 plus the Butler-Volmer drop from voltage changes over 1 s windows. Corrections go
+  to the filter through `ExtendedKalmanFilter.set_parameter_corrections`; the tracker
+  applies capacity by default and resistance only with `apply_resistance=True`.
+- `examples/lg_hg2_parameter_tracking.py` and a parameter-tracking guide.
+
+### Changed
+
+- EKF checkpoints use schema version 2, which adds the parameter corrections; version 1
+  files are still read.
+
+### Added earlier in this unreleased version
+
 - Live EKF checkpoint/resume: self-contained, versioned JSON preserves model, noise,
   mean, full covariance, previous input/temperature/time, fixed capacity and last
   voltage-update time. Atomic writes and strict structural/numerical validation.

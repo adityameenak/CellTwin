@@ -27,6 +27,7 @@ nav:
   - Model theory: theory.md
   - Parameter estimation: parameter-estimation.md
   - State estimation: state-estimation.md
+  - Parameter tracking: parameter-tracking.md
   - Scientific validation: validation.md
   - API reference: api.md
   - Roadmap: roadmap.md

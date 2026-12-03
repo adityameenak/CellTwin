@@ -9,13 +9,17 @@ Main entry points
 * :class:`TheveninModel` / :class:`TheveninParameters` - one- or two-RC ECM.
 * :func:`fit_thevenin` - nonlinear least-squares parameter estimation.
 * :class:`ExtendedKalmanFilter` - online SOC and state estimation from measurements.
+* :class:`ParameterTracker` - online resistance and capacity estimation with the filter.
 """
 
 from celltwin.core.twin import DigitalTwin, EvaluationResult
 from celltwin.data.dataset import CyclingData
 from celltwin.data.loader import ColumnMapping, from_dataframe, load_csv
+from celltwin.estimation.capacity import CapacityEstimator
 from celltwin.estimation.metrics import ErrorMetrics, compute_error_metrics
 from celltwin.estimation.parameter_fitting import FitResult, fit_thevenin
+from celltwin.estimation.parameter_tracking import ParameterTracker
+from celltwin.estimation.resistance import ResistanceEstimator
 from celltwin.estimation.soc_dependent_fitting import fit_thevenin_soc_dependent
 from celltwin.estimation.state_estimation import (
     EKFNoise,
@@ -35,6 +39,7 @@ from celltwin.models.temperature import TemperatureDependentParameters
 __version__ = "0.1.0"
 
 __all__ = [
+    "CapacityEstimator",
     "ColumnMapping",
     "CyclingData",
     "DigitalTwin",
@@ -45,6 +50,8 @@ __all__ = [
     "FitResult",
     "OCVCurve",
     "OperatingLimits",
+    "ParameterTracker",
+    "ResistanceEstimator",
     "SOCDependentParameters",
     "SimulationResult",
     "StateEstimationResult",

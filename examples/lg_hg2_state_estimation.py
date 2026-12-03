@@ -174,32 +174,14 @@ def biased_sensor(cell, data, noise):  # type: ignore[no-untyped-def]
     }, (plain, offset, reference, counted)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--data-root", type=Path, default=DEFAULT_ROOT)
-    parser.add_argument(
-        "--output-dir",
-        type=Path,
-        default=REPOSITORY / "examples" / "output" / "lg_hg2_state_estimation",
-    )
-    args = parser.parse_args()
-    missing = [f for f in FOLDERS if not (args.data_root / f).is_dir()]
-    if missing:
-        sys.exit(f"Missing folders {missing} in {args.data_root}; see docs/datasets/lg_hg2.md.")
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    warnings.simplefilter("ignore", CellTwinWarning)  # findings are reported explicitly
-    start_clock = time.time()
-
-    banner("LG 18650HG2, six temperatures (experimental data, CC BY 4.0)")
-    print(f"  citation: {LG_HG2_CITATION}")
-
-    # 1. models -------------------------------------------------------------------------
+def build_models(data_root):  # type: ignore[no-untyped-def]
+    """Calibrated cell and usable drive cycles for each temperature folder."""
     banner("1. Model per temperature (C/20 OCV, HPPC calibration of 1RC + H + I0, R0 table)")
     cells: dict[str, DigitalTwin] = {}
     cycles: dict[str, dict[str, object]] = {}
     excluded: list[str] = []
     for folder in FOLDERS:
-        directory = args.data_root / folder
+        directory = data_root / folder
         c20 = load_mcmaster_test(find_test(directory, "C20DisCh"))
         ocv = pseudo_ocv_from_low_rate_test(c20.time_s, c20.current_a, c20.voltage_v)
         hppc = trim_hppc(load_mcmaster_test(find_test(directory, "HPPC")))
@@ -235,9 +217,11 @@ def main() -> None:
         )
     for line in excluded:
         print(f"  excluded {line}")
+    return cells, cycles
 
-    # 2. noise model from tuning-cycle residuals ----------------------------------------
-    banner("2. Noise model from open-loop residuals on the 25 degC tuning cycles Mixed1-4")
+
+def identify_noise(cells, cycles):  # type: ignore[no-untyped-def]
+    """Voltage-error model from the 25 degC tuning-cycle residuals."""
     residuals = []
     for name in TUNING:
         data = cycles["25degC"][name]
@@ -245,7 +229,34 @@ def main() -> None:
             data, initial_soc=1.0, initial_hysteresis=1.0, on_limit="ignore"
         )
         residuals.append((evaluation.simulation.time_s, evaluation.residuals_v))
-    noise = EKFNoise.from_residuals(residuals)
+    return EKFNoise.from_residuals(residuals)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--data-root", type=Path, default=DEFAULT_ROOT)
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=REPOSITORY / "examples" / "output" / "lg_hg2_state_estimation",
+    )
+    args = parser.parse_args()
+    missing = [f for f in FOLDERS if not (args.data_root / f).is_dir()]
+    if missing:
+        sys.exit(f"Missing folders {missing} in {args.data_root}; see docs/datasets/lg_hg2.md.")
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    warnings.simplefilter("ignore", CellTwinWarning)  # findings are reported explicitly
+    start_clock = time.time()
+
+    banner("LG 18650HG2, six temperatures (experimental data, CC BY 4.0)")
+    print(f"  citation: {LG_HG2_CITATION}")
+
+    # 1. models -------------------------------------------------------------------------
+    cells, cycles = build_models(args.data_root)
+
+    # 2. noise model from tuning-cycle residuals ----------------------------------------
+    banner("2. Noise model from open-loop residuals on the 25 degC tuning cycles Mixed1-4")
+    noise = identify_noise(cells, cycles)
     white = EKFNoise(voltage_std_v=noise.voltage_std_v)
     print(
         f"  voltage error {1e3 * noise.voltage_std_v:.1f} mV, correlation time "

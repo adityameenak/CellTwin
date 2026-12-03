@@ -8,9 +8,10 @@ identifiability diagnostics, to prediction on independent data.
 !!! note "Status: v0.1.0"
     In v0.1 CellTwin provides a **calibrated model whose states can be estimated
     online**. Parameters are estimated offline and then held fixed; an extended Kalman
-    filter updates SOC and the other model states from new measurements. Online
-    parameter and capacity updating, which a full digital twin also needs, is on the
-    [roadmap](roadmap.md).
+    filter updates SOC and the other model states from new measurements, and total
+    capacity and fast resistance can be [tracked online](parameter-tracking.md). Online
+    recalibration and parameter history, which a full digital twin also needs, are on
+    the [roadmap](roadmap.md).
 
 ## Who is it for?
 

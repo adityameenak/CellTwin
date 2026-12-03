@@ -78,8 +78,10 @@ Assumptions
 -----------
 Gaussian, white, mutually uncorrelated noises. The correlation between the current
 noise in the measurement at :math:`t_k` and in the prediction from :math:`t_k` is
-neglected. The capacity and circuit parameters are taken as known: this filter
-estimates states, not parameters.
+neglected. The filter estimates states, not parameters. Capacity and resistance
+can be corrected from outside with
+:meth:`ExtendedKalmanFilter.set_parameter_corrections`; the estimators that measure
+those corrections online are in :mod:`celltwin.estimation.parameter_tracking`.
 
 Reference: G. L. Plett, *Battery Management Systems, Volume II: Equivalent-Circuit
 Methods*, Artech House, 2016 (Kalman-filter state estimation for battery cells).
@@ -516,6 +518,8 @@ class ExtendedKalmanFilter:
         self._temperature: float | None = None
         self._capacity: float | None = None
         self._last_update: float | None = None
+        self._capacity_scale = 1.0
+        self._resistance_scale = 1.0
 
     def save_checkpoint(self, path: str | Path, *, overwrite: bool = False) -> Path:
         """Atomically save an initialized filter, including its model and covariance.
@@ -550,6 +554,52 @@ class ExtendedKalmanFilter:
     def n_states(self) -> int:
         """Number of states."""
         return len(self.state_names)
+
+    @property
+    def capacity_scale(self) -> float:
+        """Factor applied to the model capacity (1 = as calibrated)."""
+        return self._capacity_scale
+
+    @property
+    def resistance_scale(self) -> float:
+        """Factor applied to the instantaneous overpotential, i.e. R0 and the
+        Butler-Volmer term (1 = as calibrated)."""
+        return self._resistance_scale
+
+    def set_parameter_corrections(
+        self, *, capacity_scale: float | None = None, resistance_scale: float | None = None
+    ) -> None:
+        """Scale the model capacity and/or resistance from the next :meth:`step` on.
+
+        The calibrated parameters are not modified. A value of None leaves that
+        correction unchanged. Corrections survive :meth:`reset` (they describe the
+        cell, not its state) and are saved in checkpoints.
+        """
+        for name, value in (
+            ("capacity_scale", capacity_scale),
+            ("resistance_scale", resistance_scale),
+        ):
+            if value is not None and not (np.isfinite(value) and value > 0.0):
+                raise ParameterError(f"{name} must be positive and finite.")
+        if capacity_scale is not None:
+            self._capacity_scale = float(capacity_scale)
+        if resistance_scale is not None:
+            self._resistance_scale = float(resistance_scale)
+
+    def _resistive_voltage(self, current_a: float, temperature: float | None) -> float:
+        """Uncorrected instantaneous overpotential ``R0 I + eta_ct(I)`` [V] now."""
+        assert self._mean is not None
+        if self._ib is not None:
+            current_a = current_a - float(self._mean[self._ib])
+        curve = self.ocv_curve
+        soc = min(max(float(self._mean[0]), curve.soc_min), curve.soc_max)
+        values = _values(self.parameters, np.array([soc]), temperature)
+        voltage = float(values.r0[0]) * current_a
+        if values.exchange_current is not None:
+            assert temperature is not None
+            i_ex = float(values.exchange_current[0])
+            voltage += float(charge_transfer_overpotential(current_a, i_ex, temperature))
+        return voltage
 
     @property
     def state(self) -> StateEstimate:
@@ -651,8 +701,8 @@ class ExtendedKalmanFilter:
         bias = float(self._mean[self._ib]) if self._ib is not None else 0.0
         i0, i1 = self._current - bias, current_a - bias
         interval_current = 0.5 * (i0 + i1) if linear else i0
-        capacity = self._capacity
-        assert capacity is not None
+        assert self._capacity is not None
+        capacity = self._capacity * self._capacity_scale
         d_soc = -interval_current * dt / (SECONDS_PER_HOUR * capacity)
         mid_temperature = (
             None
@@ -764,11 +814,13 @@ class ExtendedKalmanFilter:
         derivatives = jacobian and self._soc_dependent
         points = np.array([point, point - h, point + h]) if derivatives else np.array([point])
         values = _values(self.parameters, points, temperature)
-        r0 = float(values.r0[0])
+        scale = self._resistance_scale
+        r0 = float(values.r0[0]) * scale
         ocv = float(curve.evaluate_or_nan(np.array([point]))[0])
         slope = float(curve.derivative(np.array([point]))[0]) if jacobian else 0.0
         if derivatives:
-            slope -= current_a * float(values.r0[2] - values.r0[1]) / (2.0 * h)
+            dr0 = float(values.r0[2] - values.r0[1]) / (2.0 * h)
+            slope -= current_a * dr0 * scale
         voltage = ocv - current_a * r0
         jac = np.zeros(self.n_states)
         jac[0] = slope
@@ -783,13 +835,13 @@ class ExtendedKalmanFilter:
         if values.exchange_current is not None:
             assert temperature is not None
             i_ex = float(values.exchange_current[0])
-            voltage -= float(charge_transfer_overpotential(current_a, i_ex, temperature))
-            scale = (
+            voltage -= scale * float(charge_transfer_overpotential(current_a, i_ex, temperature))
+            thermal_voltage = (
                 MOLAR_GAS_CONSTANT
                 * (temperature + 273.15)  # type: ignore[operator]
                 / (CHARGE_TRANSFER_ALPHA * FARADAY_CONSTANT)
             )
-            di -= scale / math.sqrt(4.0 * i_ex**2 + current_a**2)
+            di -= scale * thermal_voltage / math.sqrt(4.0 * i_ex**2 + current_a**2)
         if self._ix is not None:
             x = float(mean[self._ix])
             voltage -= float(concentration_overpotential(x, temperature))  # type: ignore[arg-type]

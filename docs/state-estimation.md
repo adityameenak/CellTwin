@@ -6,9 +6,9 @@ SOC error that never goes away. CellTwin's extended Kalman filter (EKF) runs the
 calibrated model alongside the measurements and corrects its states with every
 measured voltage.
 
-The filter estimates **states**, not parameters: capacity and circuit parameters stay
-at their calibrated values. Online parameter and capacity updating is not implemented
-yet.
+The filter estimates **states**, not parameters: circuit parameters stay at their
+calibrated values. Capacity and fast resistance can be estimated alongside it and fed
+back as corrections; see [parameter tracking](parameter-tracking.md).
 
 ## States
 
@@ -234,8 +234,9 @@ model, noise, mean, covariance and recursion inputs are preserved. See the
 
 - Gaussian, white process noise; the correlation between the current noise in the
   measurement at \(t_k\) and in the prediction from \(t_k\) is neglected.
-- Parameters and capacity are fixed. A wrong capacity appears as SOC drift that the
-  voltage must keep correcting.
+- The filter itself holds parameters and capacity fixed. Without
+  [parameter tracking](parameter-tracking.md), a wrong capacity appears as SOC drift
+  that the voltage must keep correcting.
 - SOC is only weakly observable where the OCV curve is flat. Where the model's voltage
   error is large (cold operation) the SOC estimate inherits it.
 - One extended (first-order) linearization; no unscented or particle filter yet.
