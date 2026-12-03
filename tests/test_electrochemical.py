@@ -26,6 +26,7 @@ from celltwin.models.electrochemical import (
     import_pybamm,
 )
 from celltwin.models.ocv import OCVCurve
+from celltwin.models.thermal import ThermalParameters
 
 CAPACITY_AH = 3.0
 
@@ -266,3 +267,65 @@ def test_electrolyte_depletion_stops_the_spme():
     # the SPM has no electrolyte, so the same load runs
     spm = ElectrochemicalModel(CAPACITY_AH, model="SPM", parameters=parameters)
     assert spm.simulate(time, current, 0.9).completed
+
+
+def test_narrow_resistance_bounds_do_not_need_an_initial_guess(model):
+    from celltwin.estimation.electrochemical_fitting import fit_electrochemical
+
+    time, current = pulses()
+    truth = ElectrochemicalModel(
+        CAPACITY_AH, parameters=ElectrochemicalParameters(contact_resistance_ohm=0.05)
+    ).simulate(time, current, 0.5)
+    fit = fit_electrochemical(
+        model,
+        time,
+        current,
+        truth.terminal_voltage_v,
+        initial_soc=0.5,
+        estimate=("R_CONTACT",),
+        bounds={"R_CONTACT": (0.02, 0.1)},
+    )
+    assert fit.parameters.contact_resistance_ohm == pytest.approx(0.05, rel=1e-3)
+
+
+def test_model_round_trip(model, tmp_path):
+    from celltwin.exceptions import ModelFormatError
+
+    adapted = ElectrochemicalModel(
+        2.5,
+        model="SPM",
+        window=StoichiometryWindow(0.05, 0.9, 0.86, 0.27),
+        parameters=ElectrochemicalParameters(
+            contact_resistance_ohm=0.02, negative_diffusivity_scale=0.3
+        ),
+    )
+    path = adapted.save(tmp_path / "e.json")
+    restored = ElectrochemicalModel.load(path)
+    assert (restored.capacity_ah, restored.model, restored.parameter_set) == (
+        2.5,
+        "SPM",
+        "Chen2020",
+    )
+    assert restored.window == adapted.window
+    assert restored.parameters == adapted.parameters
+    time, current = pulses()
+    np.testing.assert_array_equal(
+        restored.simulate(time, current, 0.5).terminal_voltage_v,
+        adapted.simulate(time, current, 0.5).terminal_voltage_v,
+    )
+    with pytest.raises(ModelFormatError):
+        ThermalParameters.load(path)
+    path.write_text(path.read_text().replace('"SPM"', '"DFN"'))
+    with pytest.raises(ModelFormatError):
+        ElectrochemicalModel.load(path)
+
+
+def test_results_do_not_share_arrays(model):
+    time, current = pulses()
+    run = model.prepare(time, current, 0.5)
+    first = run(model.parameters)
+    first.time_s[0] = first.current_a[0] = first.soc[0] = 999.0
+    second = run(model.parameters)
+    assert second.time_s[0] == time[0] == 0.0
+    assert second.current_a[0] == current[0] == 0.0
+    assert second.soc[0] == 0.5

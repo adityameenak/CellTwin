@@ -44,6 +44,7 @@ import sys
 import warnings
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields, replace
+from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
@@ -57,6 +58,16 @@ from celltwin.utils.units import KELVIN_OFFSET
 
 ModelName = Literal["SPM", "SPMe"]
 FARADAY = 96485.33212  # C/mol
+_FORMAT = "celltwin.electrochemical"
+_DOCUMENT_KEYS = {
+    "current_sign_convention",
+    "pybamm_version",
+    "capacity_ah",
+    "model",
+    "parameter_set",
+    "window",
+    "parameters",
+}
 #: electrolyte concentration [mol/m3] below which an SPMe run is stopped
 ELECTROLYTE_FLOOR_MOL_M3 = 1.0
 
@@ -259,6 +270,32 @@ class ElectrochemicalModel:
             window = StoichiometryWindow(x0=x0, x100=x100, y0=y0, y100=y100)
         self.window = window
 
+    def save(self, path: str | Path, *, overwrite: bool = False) -> Path:
+        """Save the adapted model's settings as versioned JSON.
+
+        The parameter set is stored **by name**: its values come from the installed
+        PyBaMM, whose version is recorded, so another version may predict differently.
+        """
+        from celltwin.core.persistence import save_document  # core imports the models
+
+        body = {
+            "current_sign_convention": "discharge_positive",
+            "pybamm_version": str(import_pybamm().__version__),
+            "capacity_ah": self.capacity_ah,
+            "model": self.model,
+            "parameter_set": self.parameter_set,
+            "window": asdict(self.window),
+            "parameters": asdict(self.parameters),
+        }
+        return save_document(_FORMAT, body, _restore, path, overwrite=overwrite)
+
+    @classmethod
+    def load(cls, path: str | Path) -> ElectrochemicalModel:
+        """Read a model written by :meth:`save` (needs PyBaMM)."""
+        from celltwin.core.persistence import load_document
+
+        return load_document(_FORMAT, _DOCUMENT_KEYS, _restore, path)
+
     def _base_values(self) -> Any:
         pybamm = import_pybamm()
         try:
@@ -392,7 +429,9 @@ class ElectrochemicalModel:
                 voltage[reached] = np.interp(
                     relative[reached], solved_t, solution["Terminal voltage [V]"].data
                 )
-            return ElectrochemicalResult(time, current, voltage, soc, completed, termination)
+            return ElectrochemicalResult(
+                time.copy(), current.copy(), voltage, soc.copy(), completed, termination
+            )
 
         return run
 
@@ -440,6 +479,29 @@ class ElectrochemicalModel:
         }
         for key, name in scaled.items():
             values[key] = _scaled(values[key], pybamm.InputParameter(name))
+
+
+def _restore(body: dict[str, Any]) -> ElectrochemicalModel:
+    if body["current_sign_convention"] != "discharge_positive":
+        raise ParameterError("Saved models must use discharge_positive current.")
+    for name in ("pybamm_version", "model", "parameter_set"):
+        if not isinstance(body[name], str):
+            raise ParameterError(f"{name} must be a string.")
+    numbers = [body["capacity_ah"]]
+    for name, cls in (("window", StoichiometryWindow), ("parameters", ElectrochemicalParameters)):
+        values = body[name]
+        if not isinstance(values, dict) or set(values) != {f.name for f in fields(cls)}:
+            raise ParameterError(f"{name} has missing or unknown fields.")
+        numbers += values.values()
+    if not all(isinstance(v, int | float) and not isinstance(v, bool) for v in numbers):
+        raise ParameterError("Model values must be numbers.")
+    return ElectrochemicalModel(
+        body["capacity_ah"],
+        model=body["model"],
+        parameter_set=body["parameter_set"],
+        window=StoichiometryWindow(**body["window"]),
+        parameters=ElectrochemicalParameters(**body["parameters"]),
+    )
 
 
 def _scaled(value: Any, factor: Any) -> Any:

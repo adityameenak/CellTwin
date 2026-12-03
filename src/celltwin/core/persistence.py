@@ -2,6 +2,8 @@
 
 The schema version is independent of the package version. Version 1 preserves a
 model for prediction and creating a new estimator, not an in-progress EKF session.
+The same file rules apply to the smaller documents holding thermal, ageing and
+electrochemical settings.
 """
 
 from __future__ import annotations
@@ -11,9 +13,12 @@ import json
 import math
 import os
 import tempfile
+from collections.abc import Callable
 from dataclasses import asdict, fields
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
+
+import numpy as np
 
 from celltwin.exceptions import ModelFormatError
 from celltwin.models.electrical import OperatingLimits, SOCDependentParameters, TheveninParameters
@@ -21,10 +26,15 @@ from celltwin.models.ocv import OCVCurve
 from celltwin.models.temperature import TemperatureDependentParameters
 
 if TYPE_CHECKING:
+    from _typeshed import DataclassInstance
+
     from celltwin.core.twin import DigitalTwin
 
 Parameters = TheveninParameters | SOCDependentParameters | TemperatureDependentParameters
 SCHEMA_VERSION = 1
+COMPONENT_SCHEMA_VERSION = 1
+_T = TypeVar("_T")
+_D = TypeVar("_D", bound="DataclassInstance")
 
 
 def _object(value: Any, keys: set[str]) -> dict[str, Any]:
@@ -265,3 +275,98 @@ def _write_json(payload: str, path: Path, *, overwrite: bool = False) -> Path:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
     return path
+
+
+# ------------------------------------------------------------------ smaller documents
+def _plain(value: Any) -> Any:
+    """NumPy scalars, arrays and tuples as the types JSON holds."""
+    if isinstance(value, dict):
+        return {name: _plain(item) for name, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain(item) for item in value]
+    if isinstance(value, np.ndarray | np.generic):
+        return value.tolist()
+    return value
+
+
+def _body(document: Any, format_name: str, keys: set[str]) -> dict[str, Any]:
+    _finite_numbers(document)
+    doc = _object(document, {"format", "schema_version", "celltwin_version"} | keys)
+    if doc["format"] != format_name:
+        raise ModelFormatError(f"Not a {format_name} document.")
+    version = doc["schema_version"]
+    if type(version) is not int or version != COMPONENT_SCHEMA_VERSION:
+        raise ModelFormatError(f"Unsupported schema_version: {version!r}.")
+    _text(doc["celltwin_version"], nullable=False)
+    return {name: doc[name] for name in keys}
+
+
+def save_document(
+    format_name: str,
+    body: dict[str, Any],
+    restore: Callable[[dict[str, Any]], object],
+    path: str | Path,
+    *,
+    overwrite: bool = False,
+) -> Path:
+    """Atomically save ``body``, after checking that ``restore`` accepts it."""
+    from celltwin import __version__
+
+    document = {
+        "format": format_name,
+        "schema_version": COMPONENT_SCHEMA_VERSION,
+        "celltwin_version": __version__,
+        **_plain(body),
+    }
+    try:
+        restore(_body(document, format_name, set(body)))
+        payload = json.dumps(document, indent=2, allow_nan=False) + "\n"
+    except (ValueError, TypeError, KeyError, OverflowError) as error:
+        if isinstance(error, ModelFormatError):
+            raise
+        raise ModelFormatError(f"Cannot save invalid {format_name}: {error}") from error
+    return _write_json(payload, Path(path), overwrite=overwrite)
+
+
+def load_document(
+    format_name: str,
+    keys: set[str],
+    restore: Callable[[dict[str, Any]], _T],
+    path: str | Path,
+) -> _T:
+    """Read a document written by :func:`save_document`."""
+    try:
+        return restore(_body(_read_json(path), format_name, keys))
+    except (ValueError, TypeError, KeyError, OverflowError) as error:
+        if isinstance(error, ModelFormatError):
+            raise
+        raise ModelFormatError(f"Invalid {format_name}: {error}") from error
+
+
+def _dataclass_restorer(cls: type[_D]) -> Callable[[dict[str, Any]], _D]:
+    def restore(body: dict[str, Any]) -> _D:
+        values = _object(body["values"], {f.name for f in fields(cls)})
+        for value in values.values():
+            if value is not None:
+                _numeric_tree(value)
+        return cls(**values)
+
+    return restore
+
+
+def save_values(
+    parameters: DataclassInstance, format_name: str, path: str | Path, *, overwrite: bool
+) -> Path:
+    """Save a dataclass of numbers."""
+    return save_document(
+        format_name,
+        {"values": asdict(parameters)},
+        _dataclass_restorer(type(parameters)),
+        path,
+        overwrite=overwrite,
+    )
+
+
+def load_values(cls: type[_D], format_name: str, path: str | Path) -> _D:
+    """Read a dataclass saved by :func:`save_values`."""
+    return load_document(format_name, {"values"}, _dataclass_restorer(cls), path)

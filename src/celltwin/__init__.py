@@ -16,7 +16,7 @@ Main entry points
 """
 
 from celltwin.core.history import CellHistory, HistoryRecord
-from celltwin.core.twin import DigitalTwin, EvaluationResult, RecalibrationReport
+from celltwin.core.twin import DigitalTwin, EvaluationResult, ModelVersion, RecalibrationReport
 from celltwin.data.dataset import CyclingData
 from celltwin.data.loader import ColumnMapping, from_dataframe, load_csv
 from celltwin.estimation.ageing_fitting import AgeingRecord, fit_ageing, forecast_ageing
@@ -64,7 +64,7 @@ from celltwin.models.thermal import (
     simulate_temperature,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "AgeingParameters",
@@ -83,6 +83,7 @@ __all__ = [
     "ExtendedKalmanFilter",
     "FitResult",
     "HistoryRecord",
+    "ModelVersion",
     "OCVCurve",
     "OperatingLimits",
     "ParameterTracker",

@@ -412,3 +412,73 @@ def test_fit_that_predicts_no_loss_is_flagged():
     assert not result.loss_fitted
     rising = simulate_ageing(AgeingParameters(cycle_rate=0.01, cycle_exponent=0.6), usage)
     assert fit_ageing(AgeingRecord.from_arrays(usage, rising.total)).loss_fitted
+
+
+# ------------------------------------------------------------------ input handling
+def test_records_without_observations_do_not_break_the_fit():
+    usage = constant_usage(20)
+    seen = observed(CYCLE_ONLY, usage)
+    unseen = AgeingRecord.from_arrays(usage, np.full(len(usage), np.nan))
+    alone = fit_ageing(seen).parameters
+    for records in ([unseen, seen], [seen, unseen]):
+        assert fit_ageing(records).parameters.cycle_rate == pytest.approx(alone.cycle_rate)
+    with pytest.raises(ParameterError, match="More observed losses"):
+        fit_ageing(unseen)
+
+
+def test_direct_construction_is_validated_like_from_arrays():
+    usage = UsageProfile([1.0, 1.0], [2.0, 2.0], 25.0)  # type: ignore[arg-type]
+    np.testing.assert_array_equal(usage.temperature_c, [25.0, 25.0])
+    assert not usage.duration_days.flags.writeable
+    with pytest.raises(ParameterError, match="negative"):
+        UsageProfile([1.0], [-1.0], [25.0])  # type: ignore[arg-type]
+    with pytest.raises(ParameterError, match="loss"):
+        AgeingRecord(usage, np.array([0.01, 0.02, 0.03]))
+    with pytest.raises(ParameterError, match="finite"):
+        AgeingRecord(usage, np.array([0.01, np.inf]))
+
+
+def test_narrow_thermal_bounds_do_not_need_an_initial_guess():
+    time, current = pulses()
+    heat = 0.03 * current**2
+    temperature = simulate_temperature(time, heat, THERMAL, ambient_c=25.0)
+    fit = fit_thermal(
+        time, heat, temperature, ambient_c=25.0, bounds={"CTH": (20.0, 45.5), "RTH": (1.0, 9.0)}
+    )
+    assert fit.parameters.heat_capacity_j_per_k == pytest.approx(45.0, rel=1e-3)
+    with pytest.raises(ParameterError, match="Initial CTH"):  # a guess that was given
+        fit_thermal(
+            time,
+            heat,
+            temperature,
+            ambient_c=25.0,
+            bounds={"CTH": (20.0, 45.5)},
+            initial_guess={"CTH": 100.0},
+        )
+
+
+def test_ambient_of_the_wrong_length_is_a_parameter_error(ocv):
+    time = np.arange(0.0, 100.0)
+    ones = np.ones_like(time)
+    coupled = ElectroThermalModel(TheveninModel(CELL, ocv), THERMAL)
+    for call in (
+        lambda: simulate_temperature(time, ones, THERMAL, ambient_c=[25.0, 25.0]),
+        lambda: coupled.simulate(time, ones, 0.8, ambient_c=[25.0, 25.0]),
+        lambda: fit_thermal(time, ones, 25.0 + 0.01 * time, ambient_c=[25.0, 25.0]),
+    ):
+        with pytest.raises(ParameterError, match="ambient_c"):
+            call()
+
+
+@pytest.mark.parametrize("capacity", [0.0, -3.0, np.inf, np.nan])
+def test_measured_heat_rejects_a_meaningless_capacity(ocv, capacity):
+    time = np.arange(0.0, 10.0)
+    with pytest.raises(ParameterError, match="capacity_ah"):
+        measured_heat_w(
+            time,
+            np.ones_like(time),
+            np.full(time.size, 3.7),
+            ocv,
+            capacity_ah=capacity,
+            initial_soc=0.5,
+        )

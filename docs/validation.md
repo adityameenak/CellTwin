@@ -5,7 +5,8 @@
 - **Verification**: does the code solve the stated equations correctly? CellTwin
   checks this against analytical solutions and synthetic data with known parameters.
 - **Validation**: do the equations describe real cells? This requires independent
-  experimental data and has **not yet been done** in v0.1.0.
+  experimental data. So far it covers **one cell**, the LG 18650HG2
+  ([experimental results](#experimental-data)), and no aged cell.
 
 ## Synthetic data
 
@@ -49,7 +50,10 @@ Reference files are in `datasets/synthetic/` (see the README there).
 | McMaster adapter and pseudo-OCV | `meas` struct parsing, file-name parsing, sign conversion, repeated-timestamp policy, symmetric-overpotential OCV recovery; real-file checks when data are present |
 | NASA adapter | Struct-array parsing, date vectors, sign conversion, NASA capacity convention, complex EIS fits, missing values, malformed files (synthetic format fixture); real-file regression tests when data are present |
 
-Run them with `pytest`.
+Parameter tracking, the digital-twin layer, thermal, ageing, electrochemical models and
+persistence have their own test modules in `tests/`.
+
+Run them with `pytest`. The electrochemical solver tests are skipped without PyBaMM.
 
 ## Reference example results
 
@@ -161,3 +165,14 @@ Online capacity and resistance estimation is checked on the same data
 ([results](parameter-tracking.md#results-on-the-lg-18650hg2-data)): against C/20
 capacity, with an emulated resistance change and across temperatures. No aged cell has
 been tested.
+
+### Prediction, thermal, ageing and electrochemical models
+
+Each guide reports its own results, including where they are poor:
+
+- [Digital-twin layer](digital-twin.md): prediction bands are too narrow, badly so in
+  the cold.
+- [Thermal model](thermal.md): tested for temperature rises of a few kelvin only.
+- [Ageing model](ageing.md): capacity forecasts on the NASA cells are not reliable.
+- [Electrochemical models](electrochemical.md): with another cell's parameter set they
+  are worse than the equivalent-circuit model.

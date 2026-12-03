@@ -75,6 +75,17 @@ def check_thermal_and_ageing(cell: DigitalTwin, parameters: ThermalParameters) -
     assert_type(forecast_ageing(record, usage), AgeingForecast)
 
 
+def check_persistence(
+    thermal: ThermalParameters, ageing: AgeingParameters, model: ElectrochemicalModel, path: Path
+) -> None:
+    assert_type(thermal.save(path), Path)
+    assert_type(ThermalParameters.load(path), ThermalParameters)
+    assert_type(ageing.save(path), Path)
+    assert_type(AgeingParameters.load(path), AgeingParameters)
+    assert_type(model.save(path), Path)
+    assert_type(ElectrochemicalModel.load(path), ElectrochemicalModel)
+
+
 def check_electrochemical(cell: DigitalTwin, model: ElectrochemicalModel) -> None:
     assert_type(model.simulate([0.0, 1.0], [0.0, 1.0], 0.5), ElectrochemicalResult)
     assert cell.ocv_curve is not None

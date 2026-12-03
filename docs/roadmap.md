@@ -2,11 +2,12 @@
 
 The architecture separates data, models, estimation and workflow so that the following
 can be added without restructuring. Items are listed roughly in planned order. Parts
-marked "done" are implemented (unreleased; see the changelog); the rest are planned.
+marked "done" are implemented (see the changelog); the rest are planned.
 
 ## 1. Experimental validation and dataset adapters
-Adapters for public datasets (e.g. NASA, CALCE, Oxford) producing `CyclingData`, with
-each dataset's licence verified, and a validation report on real cells.
+Done: adapters for the NASA PCoE data and the LG 18650HG2 (McMaster) data, and
+equivalent-circuit validation on one real cell. Next: a second cell, and adapters for
+other public datasets (e.g. CALCE, Oxford) with each licence verified.
 
 ## 2. Richer equivalent-circuit models
 Done: 2RC models, SOC- and temperature-dependent parameters, one-state OCV hysteresis,

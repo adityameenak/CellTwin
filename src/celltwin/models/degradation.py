@@ -35,6 +35,7 @@ conditions they were fitted on.
 from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -89,6 +90,19 @@ class AgeingParameters:
         if not self.reference_temperature_c > -KELVIN_OFFSET:
             raise ParameterError("reference_temperature_c must be above 0 K.")
 
+    def save(self, path: str | Path, *, overwrite: bool = False) -> Path:
+        """Save as versioned JSON; refuses to overwrite unless asked."""
+        from celltwin.core.persistence import save_values  # core imports the models
+
+        return save_values(self, "celltwin.ageing", path, overwrite=overwrite)
+
+    @classmethod
+    def load(cls, path: str | Path) -> AgeingParameters:
+        """Read parameters written by :meth:`save`."""
+        from celltwin.core.persistence import load_values
+
+        return load_values(cls, "celltwin.ageing", path)
+
     def with_values(self, **changes: float) -> AgeingParameters:
         """Copy with some values replaced."""
         return replace(self, **changes)
@@ -118,24 +132,13 @@ class UsageProfile:
     soc: NDArray[np.float64] | None = None
     c_rate: NDArray[np.float64] | None = None
 
-    @classmethod
-    def from_arrays(
-        cls,
-        duration_days: ArrayLike,
-        throughput_ah: ArrayLike,
-        temperature_c: ArrayLike,
-        *,
-        soc: ArrayLike | None = None,
-        c_rate: ArrayLike | None = None,
-    ) -> UsageProfile:
-        """Build and validate a profile; scalars are repeated to the common length."""
-        given = {"duration_days": duration_days, "throughput_ah": throughput_ah}
-        given["temperature_c"] = temperature_c
-        if soc is not None:
-            given["soc"] = soc
-        if c_rate is not None:
-            given["c_rate"] = c_rate
-        arrays = {name: np.atleast_1d(np.asarray(v, dtype=float)) for name, v in given.items()}
+    def __post_init__(self) -> None:
+        given = {f.name: getattr(self, f.name) for f in fields(self)}
+        arrays = {
+            name: np.atleast_1d(np.asarray(value, dtype=float))
+            for name, value in given.items()
+            if value is not None
+        }
         try:
             broadcast = np.broadcast_arrays(*arrays.values())
         except ValueError as error:
@@ -151,9 +154,28 @@ class UsageProfile:
             raise ParameterError("temperature_c must be above 0 K.")
         if "soc" in columns and np.any((columns["soc"] < 0.0) | (columns["soc"] > 1.0)):
             raise ParameterError("soc must lie in [0, 1].")
-        for values in columns.values():
+        for name, values in columns.items():
             values.setflags(write=False)
-        return cls(**columns)
+            object.__setattr__(self, name, values)
+
+    @classmethod
+    def from_arrays(
+        cls,
+        duration_days: ArrayLike,
+        throughput_ah: ArrayLike,
+        temperature_c: ArrayLike,
+        *,
+        soc: ArrayLike | None = None,
+        c_rate: ArrayLike | None = None,
+    ) -> UsageProfile:
+        """Build and validate a profile; scalars are repeated to the common length."""
+        return cls(
+            duration_days,  # type: ignore[arg-type]  # converted by __post_init__
+            throughput_ah,  # type: ignore[arg-type]
+            temperature_c,  # type: ignore[arg-type]
+            soc=soc,  # type: ignore[arg-type]
+            c_rate=c_rate,  # type: ignore[arg-type]
+        )
 
     def __len__(self) -> int:
         return int(self.duration_days.size)

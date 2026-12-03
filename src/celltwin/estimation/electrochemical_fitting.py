@@ -218,7 +218,7 @@ def fit_electrochemical(
         if given is not None:
             value = given
         elif name == "R_CONTACT" and value == 0.0:
-            value = 0.01
+            value = float(np.clip(0.01, low, high))
         if not low <= value <= high:
             raise ParameterError(f"Initial {name} = {value:g} lies outside its bounds.")
         guess[name] = float(value)

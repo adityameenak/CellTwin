@@ -55,11 +55,32 @@ model documents. Filesystem errors such as `FileNotFoundError`, `FileExistsError
 `PermissionError` propagate normally. Missing OCV/parameters raise
 `ModelNotCalibratedError`. Loading revalidates the model; it does not execute code.
 
+## Thermal, ageing and electrochemical settings
+
+These are separate small documents; a model snapshot does not contain them.
+
+```python
+thermal.save("thermal.json")  # ThermalParameters
+ageing.save("ageing.json")  # AgeingParameters
+electrochemical.save("spm.json")  # ElectrochemicalModel
+
+ThermalParameters.load("thermal.json")
+AgeingParameters.load("ageing.json")
+ElectrochemicalModel.load("spm.json")  # needs PyBaMM
+```
+
+Only the parameters are stored, not the fit diagnostics or data behind them. An
+electrochemical document names its PyBaMM parameter set rather than copying it, and
+records the PyBaMM version: another version may predict differently. The file rules
+(versioned JSON, atomic writes, `overwrite=True` to replace, `ModelFormatError` for
+anything malformed) are the same as for model snapshots.
+
 ## SDK compatibility scope
 
-CellTwin remains an alpha package. The public entry points exported by `celltwin`
-and the documented functions in its submodules are intended for consumers. Names
-beginning with `_` are internal. API changes will be recorded in the changelog;
+CellTwin remains an alpha package. The public entry points exported by `celltwin`,
+its subpackages and `celltwin.exceptions`, and the modules in the
+[API reference](api.md), are intended for consumers. Names beginning with `_` are
+internal. API changes will be recorded in the changelog;
 there is no stable 1.x API promise yet. Pin the package version used for a study.
 
 The distribution includes `py.typed`. CI runs mypy over the package and a small

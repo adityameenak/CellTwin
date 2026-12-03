@@ -7,7 +7,7 @@ data through to a calibrated, validated predictive model: data ingestion and
 validation, equivalent-circuit simulation, parameter estimation with identifiability
 diagnostics, and prediction on independent data.
 
-> **Status: v0.1.0 (alpha).** The model changes with new observations: an extended
+> **Status: v0.2.0 (alpha).** The model changes with new observations: an extended
 > Kalman filter updates its states, capacity and resistance are
 > [tracked](docs/parameter-tracking.md) and kept in a history, and parameters can be
 > [recalibrated on request](docs/digital-twin.md), with predictions that carry
@@ -31,16 +31,16 @@ reproduce them. The path from a cycler export to a trustworthy model is usually 
 CellTwin makes each step explicit and checked. It never fills, interpolates or drops
 measurements behind your back. It reports when parameters are not identifiable, and
 it separates calibration data from validation data. It complements physics-based
-frameworks such as [PyBaMM](https://pybamm.org) rather than replacing them; PyBaMM
-integration is planned.
+frameworks such as [PyBaMM](https://pybamm.org) rather than replacing them: two of its
+models can be run [optionally](docs/electrochemical.md).
 
 ## Installation
 
 CellTwin requires Python 3.11 or newer. It is not yet published on PyPI; install from
-a clone of the repository:
+a clone of the repository (access is needed while it is private):
 
 ```bash
-git clone <repository-url> CellTwin
+git clone https://github.com/adityameenak/CellTwin.git CellTwin
 cd CellTwin
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
@@ -65,7 +65,8 @@ Snapshots preserve all supported model parameter types, OCV and operating settin
 Model snapshots exclude raw data, fit/result history and live EKF state. Separate
 `ExtendedKalmanFilter.save_checkpoint()` / `load_checkpoint()` methods persist a live
 filter, including full covariance and previous inputs, for resuming with `step()`. See
-[the persistence guide](docs/persistence.md). CellTwin remains alpha, with no stable
+[the persistence guide](docs/persistence.md). Thermal, ageing and electrochemical
+settings have their own `save` and `load`. CellTwin remains alpha, with no stable
 1.x API promise. The package includes typing metadata and automated type checks.
 
 ## Quick start
@@ -193,15 +194,16 @@ not propagated. Predictive accuracy must be judged on separate validation data.
 ### Model assumptions
 
 Parameters are constant, tabulated over SOC, or calibrated at several temperatures
-and scheduled on the measured cell temperature; there is no dependence on current or
-age. There are one or two RC time constants, optional one-state hysteresis, and
-Coulombic efficiency of 1 in the SOC equation. The calibration record is assumed to
+and scheduled on the measured cell temperature. Current dependence enters only through
+the optional charge-transfer and concentration terms, and age only through the factors
+that parameter tracking estimates. There are one or two RC time constants, optional
+one-state hysteresis, and Coulombic efficiency of 1 in the SOC equation. The calibration record is assumed to
 start from a relaxed state ($V_p = 0$).
 
 Further detail: [`docs/theory.md`](docs/theory.md),
 [`docs/parameter-estimation.md`](docs/parameter-estimation.md).
 
-## Supported functionality (v0.1.0)
+## Supported functionality (v0.2.0)
 
 | Area | Capabilities |
 |---|---|
@@ -211,6 +213,12 @@ Further detail: [`docs/theory.md`](docs/theory.md),
 | Models | Thevenin ECM with one or two RC branches, optional one-state hysteresis an optional Butler-Volmer charge-transfer overpotential (current-dependent resistance) and an optional concentration (diffusion) overpotential; constant, SOC-dependent (look-up table) or temperature-dependent (piecewise-Arrhenius, scheduled on measured cell temperature) parameters; user-supplied OCV-SOC curve (PCHIP or linear), exact solver for irregular sampling, voltage/SOC operating limits with warn/stop/raise behaviour |
 | Estimation | Pseudo-OCV extraction from low-rate (C/20) discharge/charge tests. R0, R1, C1, R2, C2, hysteresis magnitude and rate, exchange current I0, limiting current and diffusion time constant, and initial SOC by bounded least squares; SOC-dependent tables with optional smoothness penalty; Arrhenius analysis and a global Arrhenius fit across temperatures; standard errors, correlations, identifiability warnings; RMSE, MAE, max error, bias |
 | State estimation | Extended Kalman filter for SOC and all model states (RC voltages, hysteresis, diffusion), optionally the current-sensor offset, with every model type; same exact discretization as the simulator; Joseph-form update; batch (`run`) and sample-by-sample (`step`) use; missing voltages skipped, never filled; noise model with a correlation time for autocorrelated model error, identified from open-loop residuals (`EKFNoise.from_residuals`) |
+| Parameter tracking | Online total capacity and fast-resistance factor, applied to the running filter; a persistent history with state-of-health ratios against a baseline ([docs](docs/parameter-tracking.md)) |
+| Digital twin | Sequential ingestion of records, recalibration adopted only if it predicts a held-out record better, rollback, prediction with uncertainty ([docs](docs/digital-twin.md)) |
+| Thermal | Lumped energy balance, fitting and coupled electrothermal simulation ([docs](docs/thermal.md)) |
+| Ageing | Semi-empirical calendar and cycle laws, fitting and bootstrap forecasts; forecasts are not reliable ([docs](docs/ageing.md)) |
+| Electrochemical (optional) | PyBaMM SPM and SPMe adapted to a cell, with fitting ([docs](docs/electrochemical.md)) |
+| Persistence | Versioned JSON for models, EKF checkpoints, cell history, thermal, ageing and electrochemical settings ([docs](docs/persistence.md)) |
 | Validation | Separate evaluation datasets with automatic detection of calibration-data reuse and temperature mismatch |
 | Visualization | Voltage/current/temperature vs time, SOC, model states, measured vs simulated voltage with residuals, residual histograms, capacity vs cycle, OCV vs SOC |
 | Synthetic data | Reproducible, clearly labelled HPPC-style, dynamic and constant-current datasets from known parameters |
@@ -230,7 +238,7 @@ All figures below come from **synthetic data** generated by the same model struc
 
 ## Scientific validation
 
-Everything in v0.1.0 is verified against **synthetic data with known parameters**
+The implementation is verified against **synthetic data with known parameters**
 (`celltwin.data.synthetic`; every dataset is labelled `synthetic` in its metadata).
 The automated test suite checks:
 
@@ -386,8 +394,8 @@ of electrolyte early on six of them.
 In the reference example (1 mV voltage noise), R0, R1 and C1 are recovered within 1 %
 and the prediction RMSE on the independent dynamic profile is about 1.0 mV, matching
 the injected noise. **These results verify the implementation only.** Data generated
-by the fitted model's own structure cannot show that a 1RC model describes a real cell.
-Validation against public experimental datasets is a roadmap item.
+by the fitted model's own structure cannot show that a 1RC model describes a real cell;
+for that, see the experimental results above.
 
 ## Current limitations
 

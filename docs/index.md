@@ -5,7 +5,7 @@ models from experimental cycling data. Its scope runs from data ingestion and
 validation, through equivalent-circuit simulation and parameter estimation with
 identifiability diagnostics, to prediction on independent data.
 
-!!! note "Status: v0.1.0 (alpha)"
+!!! note "Status: v0.2.0 (alpha)"
     CellTwin's model changes with new observations: an extended Kalman filter updates its
     states sample by sample, capacity and resistance are estimated and kept in a history,
     and parameters can be recalibrated on request ([digital-twin layer](digital-twin.md)).
@@ -38,9 +38,14 @@ identifiability diagnostics, to prediction on independent data.
 ## Contents
 
 - [Getting started](getting-started.md): installation and a first calibration.
+- [Model persistence](persistence.md): saving and loading models and filters.
 - [Data format](data-format.md): schema, import, validation, preprocessing.
 - [Model theory](theory.md): equations, parameters, discretization, assumptions.
 - [Parameter estimation](parameter-estimation.md): method, uncertainty, identifiability.
 - [State estimation](state-estimation.md): extended Kalman filter for SOC and model states.
+- [Parameter tracking](parameter-tracking.md): online capacity and resistance.
+- [Digital-twin layer](digital-twin.md): history, recalibration, prediction uncertainty.
+- [Thermal model](thermal.md), [ageing model](ageing.md) and
+  [electrochemical models](electrochemical.md).
 - [Scientific validation](validation.md): what has been verified and how.
 - [API reference](api.md).

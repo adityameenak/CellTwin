@@ -45,6 +45,8 @@ def measured_heat_w(
     voltage = np.asarray(voltage_v, dtype=float)
     if voltage.shape != time.shape:
         raise ParameterError("voltage_v must have the same length as time_s.")
+    if not (np.isfinite(capacity_ah) and capacity_ah > 0.0):
+        raise ParameterError("capacity_ah must be positive and finite.")
     soc = initial_soc + integrate_soc_change(time, current, capacity_ah, interpolation)
     heat = heat_generation_w(current, voltage, ocv_curve.evaluate_or_nan(soc))
     if not np.all(np.isfinite(heat)):
@@ -117,13 +119,16 @@ def fit_thermal(
         initial_temperature_c = float(measured[0])
     names = ("CTH", "RTH")
     limits = {**DEFAULT_THERMAL_BOUNDS, **dict(bounds or {})}
-    guess = {**_DEFAULT_GUESS, **dict(initial_guess or {})}
-    if set(limits) - set(names) or set(guess) - set(names):
+    given = dict(initial_guess or {})
+    if set(limits) - set(names) or set(given) - set(names):
         raise ParameterError("Thermal symbols are CTH and RTH.")
+    guess: dict[str, float] = {}
     for name in names:
         low, high = limits[name]
         if not 0.0 < low < high:
             raise ParameterError(f"Bounds of {name} must satisfy 0 < low < high.")
+        # only a guess the caller gave can be wrong; the default one moves inside
+        guess[name] = given.get(name, float(np.clip(_DEFAULT_GUESS[name], low, high)))
         if not low <= guess[name] <= high:
             raise ParameterError(f"Initial {name} lies outside its bounds.")
 

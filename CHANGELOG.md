@@ -6,8 +6,17 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
+Not published to PyPI.
+
 ### Added
 
+- `ThermalParameters`, `AgeingParameters` and `ElectrochemicalModel` have `save` and
+  `load` (versioned JSON, atomic writes, strict validation).
+- `ModelVersion` is exported from `celltwin`; `CellHistory`, `HistoryRecord`,
+  `ModelVersion` and `RecalibrationReport` from `celltwin.core`. The API reference now
+  covers the OCV extraction and dataset adapter modules.
 - Optional electrochemical models (`pip install celltwin[pybamm]`): `ElectrochemicalModel`
   runs PyBaMM's SPM and SPMe with CellTwin's conventions and adapts a parameter set to a
   cell; `fit_stoichiometry_window` and `fit_electrochemical` fit it. Runs stop, with NaN
@@ -50,7 +59,19 @@ All notable changes are documented here. The format follows
 - EKF checkpoints use schema version 2, which adds the parameter corrections; version 1
   files are still read.
 
-### Added earlier in this unreleased version
+### Fixed
+
+- `fit_ageing` failed with a misleading message if any record had no observed loss.
+- `UsageProfile` and `AgeingRecord` built directly, not through `from_arrays`, were not
+  validated.
+- `measured_heat_w` accepted a negative or infinite capacity and returned wrong heat.
+- `fit_thermal` and `fit_electrochemical` rejected bounds that excluded their own
+  default initial guess.
+- An `ambient_c` of the wrong length raised a NumPy error instead of `ParameterError`.
+- Results from one prepared electrochemical record shared their time, current and SOC
+  arrays with each other and with the caller.
+
+### Also added since 0.1.0
 
 - Live EKF checkpoint/resume: self-contained, versioned JSON preserves model, noise,
   mean, full covariance, previous input/temperature/time, fixed capacity and last

@@ -65,18 +65,21 @@ class AgeingRecord:
     loss: NDArray[np.float64]
     label: str | None = None
 
-    @classmethod
-    def from_arrays(
-        cls, usage: UsageProfile, loss: ArrayLike, *, label: str | None = None
-    ) -> AgeingRecord:
-        """Validate lengths and values."""
-        values = np.array(loss, dtype=float)
-        if values.shape != (len(usage),):
+    def __post_init__(self) -> None:
+        values = np.array(self.loss, dtype=float)
+        if values.shape != (len(self.usage),):
             raise ParameterError("loss needs one value (or NaN) per usage interval.")
         if np.any(np.isinf(values)):
             raise ParameterError("loss must be finite or NaN.")
         values.setflags(write=False)
-        return cls(usage, values, label)
+        object.__setattr__(self, "loss", values)
+
+    @classmethod
+    def from_arrays(
+        cls, usage: UsageProfile, loss: ArrayLike, *, label: str | None = None
+    ) -> AgeingRecord:
+        """Build a record; lengths and values are validated."""
+        return cls(usage, loss, label)  # type: ignore[arg-type]  # converted by __post_init__
 
 
 @dataclass
@@ -124,7 +127,8 @@ def _default_rate(
     records: Sequence[AgeingRecord], exponent: float, column: str, bounds: tuple[float, float]
 ) -> float:
     """Rate that reaches the largest observed loss over the longest record."""
-    largest = max(float(np.nanmax(np.abs(r.loss))) for r in records)
+    observed = np.concatenate([r.loss[np.isfinite(r.loss)] for r in records])
+    largest = float(np.max(np.abs(observed)))
     extent = max(float(np.sum(getattr(r.usage, column))) for r in records)
     guess = max(largest, 1e-3) / max(extent, 1.0) ** exponent
     return float(np.clip(guess, *bounds))
@@ -158,6 +162,12 @@ class _Problem:
             if name not in self.limits:
                 raise ParameterError(f"Bounds given for {name}, which is not estimated.")
             self.limits[name] = pair
+        self.masks = [np.isfinite(r.loss) for r in self.records]
+        self.observed = np.concatenate(
+            [r.loss[m] for r, m in zip(self.records, self.masks, strict=True)]
+        )
+        if self.observed.size <= len(names):
+            raise ParameterError("More observed losses than estimated parameters are required.")
         guess: dict[str, float] = {}
         for name in names:
             low, high = self.limits[name]
@@ -177,12 +187,6 @@ class _Problem:
             guess[name] = value
         self.guess = guess
         self.initial = initial
-        self.masks = [np.isfinite(r.loss) for r in self.records]
-        self.observed = np.concatenate(
-            [r.loss[m] for r, m in zip(self.records, self.masks, strict=True)]
-        )
-        if self.observed.size <= len(names):
-            raise ParameterError("More observed losses than estimated parameters are required.")
 
     def to_x(self, values: Mapping[str, float]) -> NDArray[np.float64]:
         return np.array([np.log(values[n]) if n in _LOG else values[n] for n in self.names])

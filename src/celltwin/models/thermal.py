@@ -29,6 +29,7 @@ arrangement), and no heat from side reactions.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -94,6 +95,19 @@ class ThermalParameters:
             object.__setattr__(self, "entropy_soc_breakpoints", tuple(points.tolist()))
             object.__setattr__(self, "entropy_coefficient_v_per_k", tuple(entropy.tolist()))
 
+    def save(self, path: str | Path, *, overwrite: bool = False) -> Path:
+        """Save as versioned JSON; refuses to overwrite unless asked."""
+        from celltwin.core.persistence import save_values  # core imports the models
+
+        return save_values(self, "celltwin.thermal", path, overwrite=overwrite)
+
+    @classmethod
+    def load(cls, path: str | Path) -> ThermalParameters:
+        """Read parameters written by :meth:`save`."""
+        from celltwin.core.persistence import load_values
+
+        return load_values(cls, "celltwin.thermal", path)
+
     @property
     def time_constant_s(self) -> float:
         """Thermal time constant :math:`R_{th} C_{th}` [s]."""
@@ -134,6 +148,16 @@ def heat_generation_w(
     return np.asarray(heat, dtype=float)
 
 
+def _per_sample_ambient(ambient_c: ArrayLike, shape: tuple[int, ...]) -> NDArray[np.float64]:
+    """Ambient temperature as one finite value per sample."""
+    given = np.asarray(ambient_c, dtype=float)
+    if given.ndim != 0 and given.shape != shape:
+        raise ParameterError("ambient_c must be a number or one value per sample.")
+    if not np.all(np.isfinite(given)):
+        raise ParameterError("ambient_c contains non-finite values.")
+    return np.array(np.broadcast_to(given, shape))
+
+
 def simulate_temperature(
     time_s: ArrayLike,
     heat_w: ArrayLike,
@@ -159,9 +183,7 @@ def simulate_temperature(
         ``"zoh"`` holds heat and ambient over each interval; ``"linear"`` ramps them.
     """
     time, heat = validate_time_current(time_s, heat_w, min_samples=1)
-    ambient = np.array(np.broadcast_to(np.asarray(ambient_c, dtype=float), time.shape))
-    if not np.all(np.isfinite(ambient)):
-        raise ParameterError("ambient_c contains non-finite values.")
+    ambient = _per_sample_ambient(ambient_c, time.shape)
     start = float(ambient[0] if initial_temperature_c is None else initial_temperature_c)
     if not np.isfinite(start):
         raise ParameterError("initial_temperature_c must be finite.")
@@ -247,7 +269,7 @@ class ElectroThermalModel:
         if not tolerance_c > 0.0 or max_iterations < 1:
             raise ParameterError("tolerance_c and max_iterations must be positive.")
         time, current = validate_time_current(time_s, current_a, min_samples=1)
-        ambient = np.array(np.broadcast_to(np.asarray(ambient_c, dtype=float), time.shape))
+        ambient = _per_sample_ambient(ambient_c, time.shape)
         start = float(ambient[0] if initial_temperature_c is None else initial_temperature_c)
         temperature = np.full(time.size, start)
         interpolation = self.electrical.current_interpolation

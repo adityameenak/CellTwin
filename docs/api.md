@@ -18,6 +18,10 @@
 
 ::: celltwin.data.synthetic
 
+::: celltwin.data.adapters.mcmaster
+
+::: celltwin.data.adapters.nasa
+
 ## Models
 
 ::: celltwin.models.ocv
@@ -33,6 +37,8 @@
 ::: celltwin.models.electrochemical
 
 ## Estimation
+
+::: celltwin.estimation.ocv_extraction
 
 ::: celltwin.estimation.parameter_fitting
 
