@@ -9,9 +9,10 @@ diagnostics, and prediction on independent data.
 
 > **Status: v0.1.0 (alpha).** Parameters are estimated offline and then held fixed.
 > An extended Kalman filter updates the model's **states** (SOC, polarization,
-> hysteresis) from new measurements, but parameters and capacity are not yet updated
-> online, so CellTwin is not yet a digital twin in the full sense. That is the goal of
-> the roadmap below.
+> hysteresis) from new measurements, and total capacity and fast resistance can be
+> [tracked online](docs/parameter-tracking.md). The circuit model is not recalibrated
+> online and no parameter history is kept, so CellTwin is not yet a digital twin in
+> the full sense. That is the goal of the roadmap below.
 
 ---
 
@@ -400,9 +401,9 @@ Validation against public experimental datasets is a roadmap item.
    exchange current for the remaining −20 °C error, and better OCV/capacity under
    dynamic load (e.g. from GITT tests).
 3. **State estimation**: an EKF for SOC and the model states is done, with a noise
-   model for autocorrelated model error and an optional current-offset state. Next:
-   online capacity and resistance estimation (dual/joint EKF or recursive least
-   squares), a UKF.
+   model for autocorrelated model error and an optional current-offset state. Online
+   capacity (weighted total least squares between rest points) and fast-resistance
+   estimation are done. Next: validation on aged cells, a UKF.
 4. **Digital-twin functionality**: sequential ingestion, online recalibration,
    parameter history and prediction uncertainty. Versioned model serialization and
    EKF checkpoint/resume are implemented.

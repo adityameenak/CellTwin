@@ -102,8 +102,11 @@ The last update time may precede the last sample when voltage is missing. Keepin
 preserves the correlated-error noise inflation. Likewise, temperature-dependent
 capacity must retain its original value rather than being recomputed at restart.
 
-The format is `celltwin.ekf`, schema version 1, with a producing package version.
-Model snapshots and checkpoints are not interchangeable. Validation checks finite
+The format is `celltwin.ekf`, schema version 2, with a producing package version.
+Version 2 adds `corrections` (the capacity and resistance factors set by
+[parameter tracking](parameter-tracking.md)); version 1 files are still read, with
+both factors equal to 1. The memory of the parameter estimators themselves (resistance
+variance, capacity segments) is not saved. Model snapshots and checkpoints are not interchangeable. Validation checks finite
 values, state dimensions/order, covariance symmetry and positive semidefiniteness,
 noise parameters, and input/timing/capacity consistency. Covariance checks allow only
 scale-relative floating-point roundoff (100 × state count × machine epsilon × largest
@@ -116,7 +119,7 @@ silently clipping them.
 The atomic-write, explicit-overwrite, filesystem-error and `ModelFormatError` behavior
 is the same as model snapshots. An uninitialized filter raises `ParameterError` on
 save. Checkpoints store no raw measurements or historical result arrays. They do not
-update capacity or circuit parameters, and do not provide a cell database or concurrent
+change the calibrated parameters, and do not provide a cell database or concurrent
 session coordination. Call save between steps in a single owning thread.
 
 Restart tests compare every subsequent mean and covariance with uninterrupted runs,

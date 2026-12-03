@@ -36,6 +36,12 @@
 
 ::: celltwin.estimation.state_estimation
 
+::: celltwin.estimation.parameter_tracking
+
+::: celltwin.estimation.capacity
+
+::: celltwin.estimation.resistance
+
 ## Visualization
 
 ::: celltwin.visualization.plots

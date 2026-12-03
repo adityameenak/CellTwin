@@ -18,9 +18,9 @@ polarization.
 ## 3. State estimation
 Done: an extended Kalman filter for SOC and the other model states, with a noise model
 for autocorrelated model error identified from residuals and an optional current-sensor
-offset state. Next: online capacity and
-resistance (SOH) estimation, e.g. a dual or joint EKF or recursive least squares; an
-unscented filter.
+offset state; online capacity and fast-resistance estimation (see
+[parameter tracking](parameter-tracking.md)). Next: validation of those estimates on
+aged cells, and an unscented filter.
 
 ## 4. Digital-twin functionality
 Sequential ingestion of new measurements (done for states: `ExtendedKalmanFilter.step`), model recalibration,

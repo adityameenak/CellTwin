@@ -134,7 +134,7 @@ def test_checkpoint_survives_fresh_python_process(tmp_path):
 @pytest.mark.parametrize(
     "mutation",
     [
-        lambda d: d.update(schema_version=2),
+        lambda d: d.update(schema_version=3),
         lambda d: d.update(schema_version=True),
         lambda d: d.update(schema_version=1.0),
         lambda d: d.update(format="celltwin.model"),

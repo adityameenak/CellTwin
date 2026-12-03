@@ -33,7 +33,7 @@ def test_full_workflow_through_csv(tmp_path, twin, hppc_noisy, dynamic_noisy):
     figures = twin.plot_results()
     assert len(figures) == 2
     plt.close("all")
-    assert "online parameter updating not yet implemented" in twin.summary()
+    assert "no online recalibration yet" in twin.summary()
 
 
 def test_evaluating_on_calibration_data_warns(twin, hppc_noisy):

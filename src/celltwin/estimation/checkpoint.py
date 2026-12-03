@@ -1,6 +1,8 @@
 """Validated, self-contained JSON checkpoints for streaming EKF sessions.
 
-Version 1 stores the model and complete recursion state, not historical measurements.
+A checkpoint stores the model, any online capacity/resistance corrections and the
+complete recursion state, not historical measurements. Version 2 added the
+corrections; version 1 files are still read, with both corrections equal to 1.
 Validation never clips the mean or repairs the covariance; accepted values are restored
 unchanged so splitting a stream does not change its numerical result.
 """
@@ -32,7 +34,7 @@ from celltwin.estimation.state_estimation import EKFNoise, ExtendedKalmanFilter
 from celltwin.exceptions import ModelFormatError, ParameterError
 from celltwin.models.temperature import TemperatureDependentParameters
 
-CHECKPOINT_SCHEMA_VERSION = 1
+CHECKPOINT_SCHEMA_VERSION = 2
 
 
 def _document(estimator: ExtendedKalmanFilter) -> dict[str, Any]:
@@ -51,6 +53,10 @@ def _document(estimator: ExtendedKalmanFilter) -> dict[str, Any]:
             "current_interpolation": estimator.current_interpolation,
         },
         "noise": asdict(estimator.noise),
+        "corrections": {
+            "capacity_scale": estimator.capacity_scale,
+            "resistance_scale": estimator.resistance_scale,
+        },
         "state": {
             "names": list(estimator.state_names),
             "mean": estimator._mean.tolist(),
@@ -76,9 +82,13 @@ def _array(value: Any, shape: tuple[int, ...]) -> NDArray[np.float64]:
 
 def _restore(document: Any) -> ExtendedKalmanFilter:
     _finite_numbers(document)
+    version = document.get("schema_version") if isinstance(document, dict) else None
+    # Version 1 predates parameter corrections.
+    extra = set() if type(version) is int and version == 1 else {"corrections"}
     doc = _object(
         document,
-        {
+        extra
+        | {
             "format",
             "schema_version",
             "celltwin_version",
@@ -90,9 +100,9 @@ def _restore(document: Any) -> ExtendedKalmanFilter:
     )
     if doc["format"] != "celltwin.ekf":
         raise ModelFormatError("Not a CellTwin EKF checkpoint.")
-    if (
-        type(doc["schema_version"]) is not int
-        or doc["schema_version"] != CHECKPOINT_SCHEMA_VERSION
+    if type(doc["schema_version"]) is not int or doc["schema_version"] not in (
+        1,
+        CHECKPOINT_SCHEMA_VERSION,
     ):
         raise ModelFormatError(f"Unsupported EKF schema_version: {doc['schema_version']!r}.")
     if doc["current_sign_convention"] != "discharge_positive":
@@ -125,6 +135,12 @@ def _restore(document: Any) -> ExtendedKalmanFilter:
         current_interpolation=model["current_interpolation"],
         current_bias="i_bias" in names,
     )
+    if "corrections" in doc:
+        corrections = _object(doc["corrections"], {"capacity_scale", "resistance_scale"})
+        estimator.set_parameter_corrections(
+            capacity_scale=_number(corrections["capacity_scale"]),
+            resistance_scale=_number(corrections["resistance_scale"]),
+        )
     if tuple(names) != estimator.state_names:
         raise ModelFormatError("State names/order do not match the model structure.")
     n = estimator.n_states

@@ -156,3 +156,8 @@ compared with a Coulomb-counting reference.
   10–40 °C. The offset state costs accuracy when there is no offset to find.
 
 One cell has been validated so far.
+
+Online capacity and resistance estimation is checked on the same data
+([results](parameter-tracking.md#results-on-the-lg-18650hg2-data)): against C/20
+capacity, with an emulated resistance change and across temperatures. No aged cell has
+been tested.

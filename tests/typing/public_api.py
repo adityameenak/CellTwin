@@ -3,7 +3,13 @@
 from pathlib import Path
 from typing import assert_type
 
-from celltwin import DigitalTwin, ExtendedKalmanFilter, SimulationResult, StateEstimationResult
+from celltwin import (
+    DigitalTwin,
+    ExtendedKalmanFilter,
+    ParameterTracker,
+    SimulationResult,
+    StateEstimationResult,
+)
 from celltwin.estimation.parameter_fitting import FitResult
 
 
@@ -19,3 +25,4 @@ def check_api(cell: DigitalTwin, path: Path) -> None:
     estimator = cell.state_estimator()
     assert_type(estimator.save_checkpoint(path), Path)
     assert_type(ExtendedKalmanFilter.load_checkpoint(path), ExtendedKalmanFilter)
+    assert_type(cell.parameter_tracker(), ParameterTracker)

@@ -571,3 +571,10 @@ Next steps indicated by these results:
 - **A noise model that grows with model error**, e.g. per temperature.
 - **Better cold-temperature models**: below 0 °C the filter cannot be more accurate
   than the model it runs.
+
+## Parameter tracking
+
+`examples/lg_hg2_parameter_tracking.py` (about 20 minutes) checks online capacity and
+resistance estimation on the same test cycles:
+[method and results](../parameter-tracking.md#results-on-the-lg-18650hg2-data). The
+dataset holds one new cell, so no ageing is validated.

@@ -1,5 +1,6 @@
 """Parameter estimation and model-error metrics."""
 
+from celltwin.estimation.capacity import CapacityEstimate, CapacityEstimator, CapacitySegment
 from celltwin.estimation.metrics import ErrorMetrics, compute_error_metrics
 from celltwin.estimation.ocv_extraction import PseudoOCVResult, pseudo_ocv_from_low_rate_test
 from celltwin.estimation.parameter_fitting import (
@@ -11,6 +12,12 @@ from celltwin.estimation.parameter_fitting import (
     fit_thevenin,
     soc_from_rest_voltage,
 )
+from celltwin.estimation.parameter_tracking import (
+    ParameterTracker,
+    ParameterTrackingResult,
+    TrackedSample,
+)
+from celltwin.estimation.resistance import ResistanceEstimator
 from celltwin.estimation.soc_dependent_fitting import (
     SCALAR_SYMBOLS,
     SOC_DEPENDENT_SYMBOLS,
@@ -40,15 +47,22 @@ __all__ = [
     "ArrheniusFit",
     "ArrheniusModelFit",
     "CalibrationRecord",
+    "CapacityEstimate",
+    "CapacityEstimator",
+    "CapacitySegment",
     "EKFNoise",
     "ErrorMetrics",
     "ExtendedKalmanFilter",
     "FitResult",
     "IdentifiabilityDiagnostics",
     "ParameterEstimate",
+    "ParameterTracker",
+    "ParameterTrackingResult",
     "PseudoOCVResult",
+    "ResistanceEstimator",
     "StateEstimate",
     "StateEstimationResult",
+    "TrackedSample",
     "breakpoint_name",
     "compute_error_metrics",
     "fit_arrhenius",

@@ -6,9 +6,10 @@ Scope in version 0.1
 estimated offline from a calibration dataset and then held fixed. Its **states** (SOC,
 RC voltages, hysteresis, diffusion) can be updated from new measurements with an
 extended Kalman filter (:meth:`DigitalTwin.estimate_states`,
-:meth:`DigitalTwin.state_estimator`). It does not yet update parameters or capacity
-online, track ageing, or keep a persistent history of the cell, so it should not be
-described as a complete digital twin.
+:meth:`DigitalTwin.state_estimator`), and its capacity and fast resistance can be
+tracked alongside (:meth:`DigitalTwin.parameter_tracker`). The circuit parameters are
+not recalibrated online, and it does not yet track ageing or keep a persistent history
+of the cell, so it should not be described as a complete digital twin.
 """
 
 from __future__ import annotations
@@ -25,8 +26,11 @@ from numpy.typing import ArrayLike, NDArray
 
 from celltwin.data.dataset import CyclingData
 from celltwin.data.loader import ColumnMapping, from_dataframe, load_csv
+from celltwin.estimation.capacity import CapacityEstimator
 from celltwin.estimation.metrics import ErrorMetrics, compute_error_metrics
 from celltwin.estimation.parameter_fitting import FitResult, fit_thevenin, soc_from_rest_voltage
+from celltwin.estimation.parameter_tracking import ParameterTracker
+from celltwin.estimation.resistance import ResistanceEstimator
 from celltwin.estimation.soc_dependent_fitting import fit_thevenin_soc_dependent
 from celltwin.estimation.state_estimation import (
     EKFNoise,
@@ -613,6 +617,40 @@ class DigitalTwin:
             current_bias=current_bias,
         )
 
+    def parameter_tracker(
+        self,
+        noise: EKFNoise | None = None,
+        *,
+        current_bias: bool = False,
+        resistance: bool = True,
+        capacity: bool = True,
+        initial_hysteresis: float = 0.0,
+    ) -> ParameterTracker:
+        """State filter with online resistance and capacity estimation.
+
+        Uses the default settings of
+        :class:`~celltwin.estimation.resistance.ResistanceEstimator` and
+        :class:`~celltwin.estimation.capacity.CapacityEstimator`; construct a
+        :class:`~celltwin.estimation.parameter_tracking.ParameterTracker` directly to
+        change them. ``initial_hysteresis`` is the hysteresis state at the first sample,
+        used by the capacity estimator to correct rest voltages.
+        """
+        estimator = self.state_estimator(noise, current_bias=current_bias)
+        return ParameterTracker(
+            estimator,
+            resistance=ResistanceEstimator() if resistance else None,
+            capacity=(
+                CapacityEstimator(
+                    estimator.parameters,
+                    estimator.ocv_curve,
+                    initial_hysteresis=initial_hysteresis,
+                    current_interpolation=estimator.current_interpolation,
+                )
+                if capacity
+                else None
+            ),
+        )
+
     def estimate_states(
         self,
         data: DataSource,
@@ -753,6 +791,6 @@ class DigitalTwin:
             lines.append("  latest evaluation: " + str(self.evaluations[-1].metrics))
         lines.append(
             "  status: fixed calibrated parameters; states can be estimated online (EKF); "
-            "online parameter updating not yet implemented"
+            "capacity and fast resistance can be tracked; no online recalibration yet"
         )
         return "\n".join(lines)
