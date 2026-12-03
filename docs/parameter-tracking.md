@@ -65,7 +65,7 @@ tracker = ParameterTracker(
     cell.state_estimator(noise),
     capacity=CapacityEstimator(cell.parameters, cell.ocv_curve, min_rest_s=1800),
     resistance=ResistanceEstimator(window_s=1.0),
-    apply_resistance=True,  # default False; read "Feeding the estimates back" first
+    resistance_baseline=0.82,  # measured on the new cell; read "Feeding the estimates back"
 )
 ```
 
@@ -81,9 +81,11 @@ resuming: both clear the corrections.
 
 ## Feeding the estimates back
 
-The capacity estimate is applied to the filter by default. The resistance factor is
-**not** (`apply_resistance=False`): its baseline need not be 1, and on the unchanged LG
-cell applying it increased the SOC error at every temperature (table below).
+The capacity estimate is applied to the filter by default. The raw resistance factor is
+**not**: its baseline need not be 1, and on the unchanged LG cell applying it increased
+the SOC error at every temperature (table below). Give `resistance_baseline` (the factor
+measured on the new cell) and the filter receives `factor / baseline` instead; see the
+[digital-twin layer](digital-twin.md) for results.
 
 On synthetic aged cells, correcting the resistance while the capacity was still wrong
 made the SOC error **worse** than correcting nothing: the two model errors had partly
@@ -149,9 +151,9 @@ SOC RMSE after 10 minutes (%, medians), with and without feeding the factor back
 | +50 % drop, not applied | 16.27 | 11.57 | 7.50 | 3.73 | 1.99 | 1.38 |
 | +50 % drop, applied | 13.31 | 9.34 | 5.88 | 2.66 | 1.26 | 1.07 |
 
-Applying the factor helps when the resistance really has risen and hurts when it has
-not. Referring it to a new-cell baseline (applying estimate ÷ baseline) is the obvious
-next step and has not been implemented or tested.
+Applying the raw factor helps when the resistance really has risen and hurts when it has
+not. Referring it to a new-cell baseline addresses this; see the
+[digital-twin layer](digital-twin.md#resistance-baseline).
 
 ### A real resistance change: temperature
 

@@ -48,6 +48,7 @@ capacity", Journal of Power Sources 196(4), 2319-2331, 2011.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -144,6 +145,10 @@ class CapacityEstimator:
         Longest sampling gap bridged while current flows.
     initial_hysteresis
         Hysteresis state at the first sample, in [-1, 1].
+    previous_segments
+        Segments measured in earlier records of the same cell, oldest first. They are
+        restored by :meth:`reset`. Nothing else carries over between records: charge
+        cannot be counted across an unlogged interval.
     current_interpolation
         ``"zoh"`` or ``"linear"``, as in :class:`~celltwin.models.TheveninModel`.
     """
@@ -165,6 +170,7 @@ class CapacityEstimator:
         max_gap_s: float = 120.0,
         initial_hysteresis: float = 0.0,
         current_interpolation: CurrentInterpolation = "zoh",
+        previous_segments: Sequence[CapacitySegment] = (),
     ) -> None:
         if not ocv_curve.is_monotonic:
             raise ParameterError("Capacity estimation needs a strictly increasing OCV curve.")
@@ -206,12 +212,13 @@ class CapacityEstimator:
         self._prior_capacity = prior_capacity_ah
         self._prior_std = prior_std_ah
         self._rest_current = rest_current_a
+        self.previous_segments = tuple(previous_segments)
         self.reset()
 
     # ------------------------------------------------------------------ state
     def reset(self) -> None:
-        """Discard all samples and segments."""
-        self.segments: list[CapacitySegment] = []
+        """Discard all samples and the segments measured since construction."""
+        self.segments: list[CapacitySegment] = list(self.previous_segments)
         self.n_rejected_rests = 0
         self.n_broken_segments = 0
         self._hysteresis = self.initial_hysteresis

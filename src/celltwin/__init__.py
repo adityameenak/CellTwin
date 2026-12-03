@@ -12,13 +12,15 @@ Main entry points
 * :class:`ParameterTracker` - online resistance and capacity estimation with the filter.
 """
 
-from celltwin.core.twin import DigitalTwin, EvaluationResult
+from celltwin.core.history import CellHistory, HistoryRecord
+from celltwin.core.twin import DigitalTwin, EvaluationResult, RecalibrationReport
 from celltwin.data.dataset import CyclingData
 from celltwin.data.loader import ColumnMapping, from_dataframe, load_csv
 from celltwin.estimation.capacity import CapacityEstimator
 from celltwin.estimation.metrics import ErrorMetrics, compute_error_metrics
 from celltwin.estimation.parameter_fitting import FitResult, fit_thevenin
 from celltwin.estimation.parameter_tracking import ParameterTracker
+from celltwin.estimation.prediction import PredictionResult, predict_ahead
 from celltwin.estimation.resistance import ResistanceEstimator
 from celltwin.estimation.soc_dependent_fitting import fit_thevenin_soc_dependent
 from celltwin.estimation.state_estimation import (
@@ -40,6 +42,7 @@ __version__ = "0.1.0"
 
 __all__ = [
     "CapacityEstimator",
+    "CellHistory",
     "ColumnMapping",
     "CyclingData",
     "DigitalTwin",
@@ -48,9 +51,12 @@ __all__ = [
     "EvaluationResult",
     "ExtendedKalmanFilter",
     "FitResult",
+    "HistoryRecord",
     "OCVCurve",
     "OperatingLimits",
     "ParameterTracker",
+    "PredictionResult",
+    "RecalibrationReport",
     "ResistanceEstimator",
     "SOCDependentParameters",
     "SimulationResult",
@@ -64,4 +70,5 @@ __all__ = [
     "fit_thevenin_soc_dependent",
     "from_dataframe",
     "load_csv",
+    "predict_ahead",
 ]

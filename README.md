@@ -7,12 +7,12 @@ data through to a calibrated, validated predictive model: data ingestion and
 validation, equivalent-circuit simulation, parameter estimation with identifiability
 diagnostics, and prediction on independent data.
 
-> **Status: v0.1.0 (alpha).** Parameters are estimated offline and then held fixed.
-> An extended Kalman filter updates the model's **states** (SOC, polarization,
-> hysteresis) from new measurements, and total capacity and fast resistance can be
-> [tracked online](docs/parameter-tracking.md). The circuit model is not recalibrated
-> online and no parameter history is kept, so CellTwin is not yet a digital twin in
-> the full sense. That is the goal of the roadmap below.
+> **Status: v0.1.0 (alpha).** The model changes with new observations: an extended
+> Kalman filter updates its states, capacity and resistance are
+> [tracked](docs/parameter-tracking.md) and kept in a history, and parameters can be
+> [recalibrated on request](docs/digital-twin.md), with predictions that carry
+> uncertainty. There is no thermal or ageing model yet, and following an ageing cell has
+> not been validated.
 
 ---
 
@@ -404,9 +404,9 @@ Validation against public experimental datasets is a roadmap item.
    model for autocorrelated model error and an optional current-offset state. Online
    capacity (weighted total least squares between rest points) and fast-resistance
    estimation are done. Next: validation on aged cells, a UKF.
-4. **Digital-twin functionality**: sequential ingestion, online recalibration,
-   parameter history and prediction uncertainty. Versioned model serialization and
-   EKF checkpoint/resume are implemented.
+4. **Digital-twin functionality**: done: sequential ingestion, recalibration with
+   held-out acceptance, parameter history, prediction with uncertainty, model
+   serialization and EKF checkpoint/resume. Next: validation on an ageing cell.
 5. **Thermal model**: lumped energy balance with irreversible and entropic heat and
    convection; coupled electrothermal simulation.
 6. **Degradation**: capacity fade and resistance growth, calendar and cycle ageing,

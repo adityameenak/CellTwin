@@ -5,8 +5,9 @@ The extended Kalman filter estimates the states. Alongside it,
 fast resistance from voltage steps and
 :class:`~celltwin.estimation.capacity.CapacityEstimator` measures capacity from charge
 between rest points. The capacity estimate is fed back into the filter as a correction
-to the calibrated model; the resistance factor is only reported unless
-``apply_resistance=True``. The calibrated parameters themselves stay unchanged.
+to the calibrated model; the resistance factor is only reported unless a new-cell
+``resistance_baseline`` is given (or ``apply_resistance=True``). The calibrated
+parameters themselves stay unchanged.
 
 The two estimators run on separate information from the filter's voltage update, so a
 slowly varying model error does not leak directly into them. They still depend on the
@@ -95,9 +96,13 @@ class ParameterTracker:
     apply_capacity
         Feed the capacity estimate to the filter (default True).
     apply_resistance
-        Feed the resistance factor to the filter (default False). The factor is relative
-        to a baseline that need not be 1 on a new cell, and applying it as it is made
-        the SOC error larger on an unchanged cell (see the parameter-tracking guide).
+        Feed the resistance factor to the filter. Default: only if
+        ``resistance_baseline`` is given. The raw factor need not be 1 on a new cell,
+        and applying it as it is made the SOC error larger on an unchanged cell (see the
+        parameter-tracking guide).
+    resistance_baseline
+        Factor measured on the cell when new, under the same settings. The filter then
+        receives ``factor / baseline``; the reported factor is unchanged.
     """
 
     def __init__(
@@ -106,11 +111,20 @@ class ParameterTracker:
         *,
         resistance: ResistanceEstimator | None = None,
         capacity: CapacityEstimator | None = None,
-        apply_resistance: bool = False,
+        apply_resistance: bool | None = None,
         apply_capacity: bool = True,
+        resistance_baseline: float | None = None,
     ) -> None:
         if resistance is None and capacity is None:
             raise ParameterError("Provide a resistance and/or a capacity estimator.")
+        if resistance_baseline is not None:
+            if resistance is None:
+                raise ParameterError("resistance_baseline needs a resistance estimator.")
+            if not (np.isfinite(resistance_baseline) and resistance_baseline > 0.0):
+                raise ParameterError("resistance_baseline must be positive and finite.")
+        if apply_resistance is None:
+            apply_resistance = resistance_baseline is not None
+        self.resistance_baseline = resistance_baseline
         self.estimator = estimator
         self.resistance = resistance
         self.capacity = capacity
@@ -119,9 +133,18 @@ class ParameterTracker:
         self._clear_windows()
         self._capacity_estimate: CapacityEstimate | None = None
         # A restored filter may already carry a correction: start from it, so the
-        # estimator does not replace it with its own default prior.
-        if resistance is not None and apply_resistance and estimator.resistance_scale != 1.0:
-            resistance.scale = estimator.resistance_scale
+        # estimator does not replace it with its own default prior. With a baseline,
+        # a correction of 1 means "factor equal to the baseline".
+        if resistance is not None and apply_resistance:
+            carries = estimator.resistance_scale != 1.0
+            unseeded = resistance_baseline is not None and resistance.initial_scale == 1.0
+            if carries or unseeded:
+                resistance.scale = estimator.resistance_scale * (resistance_baseline or 1.0)
+
+    def _applied_resistance(self) -> float:
+        """Correction for the filter: the factor, relative to the baseline if given."""
+        assert self.resistance is not None
+        return self.resistance.scale / (self.resistance_baseline or 1.0)
 
     def reset(
         self,
@@ -144,8 +167,13 @@ class ParameterTracker:
         self._capacity_estimate = None
         if self.resistance is not None:
             self.resistance.reset()
+            # Without information the cell is assumed unchanged from the baseline.
+            if self.resistance_baseline is not None and self.resistance.initial_scale == 1.0:
+                self.resistance.scale = self.resistance_baseline
             if self.apply_resistance:
-                self.estimator.set_parameter_corrections(resistance_scale=self.resistance.scale)
+                self.estimator.set_parameter_corrections(
+                    resistance_scale=self._applied_resistance()
+                )
         if self.capacity is not None:
             self.capacity.reset()
             if initial_soc_is_reference:
@@ -169,10 +197,11 @@ class ParameterTracker:
                 float(time_s), float(current_a), float(voltage_v), predicted, estimated, scale_used
             )
 
-        if self.capacity is not None and self.capacity.step(
-            time_s, current_a, voltage_v, temperature_c
-        ):
-            self._use_capacity()
+        if self.capacity is not None:
+            added = self.capacity.step(time_s, current_a, voltage_v, temperature_c)
+            carried = self._capacity_estimate is None and bool(self.capacity.segments)
+            if added or carried:
+                self._use_capacity()
         return self._sample()
 
     def _clear_windows(self) -> None:
@@ -226,7 +255,7 @@ class ParameterTracker:
                 resistance.update(unexplained, -(resistive - resistive_0))
                 self._last_update_s = time_s
                 if self.apply_resistance:
-                    ekf.set_parameter_corrections(resistance_scale=resistance.scale)
+                    ekf.set_parameter_corrections(resistance_scale=self._applied_resistance())
         window.append((time_s, voltage_v, self._model_change, resistive, current_a))
 
     def _settled(self, time_s: float, current_a: float, change_a: float) -> bool:

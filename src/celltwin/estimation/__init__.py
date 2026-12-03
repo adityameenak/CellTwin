@@ -17,6 +17,7 @@ from celltwin.estimation.parameter_tracking import (
     ParameterTrackingResult,
     TrackedSample,
 )
+from celltwin.estimation.prediction import PredictionResult, predict_ahead
 from celltwin.estimation.resistance import ResistanceEstimator
 from celltwin.estimation.soc_dependent_fitting import (
     SCALAR_SYMBOLS,
@@ -58,6 +59,7 @@ __all__ = [
     "ParameterEstimate",
     "ParameterTracker",
     "ParameterTrackingResult",
+    "PredictionResult",
     "PseudoOCVResult",
     "ResistanceEstimator",
     "StateEstimate",
@@ -69,6 +71,7 @@ __all__ = [
     "fit_thevenin",
     "fit_thevenin_arrhenius",
     "fit_thevenin_soc_dependent",
+    "predict_ahead",
     "pseudo_ocv_from_low_rate_test",
     "soc_from_rest_voltage",
     "voltage_error_statistics",

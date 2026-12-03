@@ -28,6 +28,7 @@ nav:
   - Parameter estimation: parameter-estimation.md
   - State estimation: state-estimation.md
   - Parameter tracking: parameter-tracking.md
+  - Digital-twin layer: digital-twin.md
   - Scientific validation: validation.md
   - API reference: api.md
   - Roadmap: roadmap.md

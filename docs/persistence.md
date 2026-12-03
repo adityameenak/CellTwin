@@ -66,6 +66,14 @@ The distribution includes `py.typed`. CI runs mypy over the package and a small
 consumer API example; this is not a claim of strict typing everywhere. Dynamic
 pandas/JSON boundaries and SciPy calls still use some `Any` types.
 
+## Cell history
+
+`cell.history.save(path)` writes the estimates collected by
+[`DigitalTwin.update`](digital-twin.md) as a third, separate artifact
+(`CellHistory.load` reads it back): one record per ingested measurement file, the
+capacity segments and the baseline. It holds content hashes, not measurements. A saved
+model contains neither the history nor earlier model versions from recalibration.
+
 ## Resuming a live EKF
 
 An EKF checkpoint is a separate, self-contained artifact. No model file is needed

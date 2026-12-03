@@ -1,15 +1,23 @@
 """High-level workflow object tying data, OCV, model calibration and evaluation together.
 
-Scope in version 0.1
---------------------
-:class:`DigitalTwin` is named for where the project is heading. Its parameters are
-estimated offline from a calibration dataset and then held fixed. Its **states** (SOC,
-RC voltages, hysteresis, diffusion) can be updated from new measurements with an
-extended Kalman filter (:meth:`DigitalTwin.estimate_states`,
-:meth:`DigitalTwin.state_estimator`), and its capacity and fast resistance can be
-tracked alongside (:meth:`DigitalTwin.parameter_tracker`). The circuit parameters are
-not recalibrated online, and it does not yet track ageing or keep a persistent history
-of the cell, so it should not be described as a complete digital twin.
+What updates from new observations
+----------------------------------
+* **States** (SOC, RC voltages, hysteresis, diffusion): sample by sample with an
+  extended Kalman filter (:meth:`DigitalTwin.estimate_states`,
+  :meth:`DigitalTwin.state_estimator`).
+* **Capacity and fast resistance**: estimated alongside
+  (:meth:`DigitalTwin.parameter_tracker`) and, record by record, kept in
+  :attr:`DigitalTwin.history` (:meth:`DigitalTwin.update`).
+* **Circuit parameters**: refitted only on request, and adopted only if they predict a
+  separate record better (:meth:`DigitalTwin.recalibrate`, undone by
+  :meth:`DigitalTwin.rollback`).
+
+:func:`celltwin.predict_ahead` predicts voltage and SOC with uncertainty from the
+filter's estimate.
+
+Limits: there is no thermal or ageing model, so nothing forecasts how the cell will
+change; following an ageing cell has not been validated on aged-cell data; and
+prediction bands are only as good as the noise model behind them.
 """
 
 from __future__ import annotations
@@ -24,12 +32,13 @@ import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike, NDArray
 
+from celltwin.core.history import CellHistory, HistoryRecord
 from celltwin.data.dataset import CyclingData
 from celltwin.data.loader import ColumnMapping, from_dataframe, load_csv
 from celltwin.estimation.capacity import CapacityEstimator
 from celltwin.estimation.metrics import ErrorMetrics, compute_error_metrics
 from celltwin.estimation.parameter_fitting import FitResult, fit_thevenin, soc_from_rest_voltage
-from celltwin.estimation.parameter_tracking import ParameterTracker
+from celltwin.estimation.parameter_tracking import ParameterTracker, ParameterTrackingResult
 from celltwin.estimation.resistance import ResistanceEstimator
 from celltwin.estimation.soc_dependent_fitting import fit_thevenin_soc_dependent
 from celltwin.estimation.state_estimation import (
@@ -59,6 +68,10 @@ DataSource = CyclingData | pd.DataFrame | str | Path
 TEMPERATURE_MISMATCH_WARNING_C = 5.0
 """Mean-temperature difference [degC] between calibration and evaluation data above which
 a warning is issued (the model is isothermal)."""
+
+
+RESISTANCE_STD_FLOOR = 0.05
+"""Smallest prior standard deviation of a resistance factor carried between records."""
 
 
 @dataclass
@@ -107,6 +120,37 @@ class EvaluationResult:
             f"  initial SOC {self.initial_soc:.4f} ({self.initial_soc_source})\n"
             f"  {self.metrics}"
         )
+
+
+@dataclass(frozen=True)
+class ModelVersion:
+    """Parameters that were replaced by a recalibration, kept for :meth:`DigitalTwin.rollback`."""
+
+    parameters: CircuitParameters | TemperatureDependentParameters
+    calibration_hash: str | None
+    calibration_temperature_c: float | None
+    fit_result: FitResult | None
+
+
+@dataclass(frozen=True)
+class RecalibrationReport:
+    """Outcome of :meth:`DigitalTwin.recalibrate`.
+
+    ``current`` and ``candidate`` are the voltage errors of the previous and refitted
+    parameters on the **validation** data. ``adopted`` is True if the candidate's RMSE
+    was lower by at least the required fraction.
+    """
+
+    adopted: bool
+    current: ErrorMetrics
+    candidate: ErrorMetrics
+    candidate_parameters: CircuitParameters
+    fit: FitResult
+
+    @property
+    def improvement(self) -> float:
+        """Fractional reduction of the validation RMSE (negative if it grew)."""
+        return 1.0 - self.candidate.rmse_v / self.current.rmse_v
 
 
 class DigitalTwin:
@@ -168,6 +212,8 @@ class DigitalTwin:
         self.calibration_history: list[FitResult] = []
         self.evaluations: list[EvaluationResult] = []
         self.state_estimates: list[StateEstimationResult] = []
+        self.history = CellHistory()
+        self.model_versions: list[ModelVersion] = []
         self._calibration_hash: str | None = None
         self._calibration_temperature_c: float | None = None
 
@@ -600,6 +646,13 @@ class DigitalTwin:
         return result
 
     # ------------------------------------------------------------------ state estimation
+    @property
+    def parameter_hash(self) -> str:
+        """Identifier of the present parameter values, used by :attr:`history`."""
+        from celltwin.core.persistence import parameter_hash
+
+        return parameter_hash(self._require_parameters())
+
     def state_estimator(
         self, noise: EKFNoise | None = None, *, current_bias: bool = False
     ) -> ExtendedKalmanFilter:
@@ -650,6 +703,227 @@ class DigitalTwin:
                 else None
             ),
         )
+
+    # ------------------------------------------------------------------ twin updates
+    def update(
+        self,
+        data: DataSource,
+        *,
+        initial_soc: float,
+        initial_soc_std: float,
+        initial_soc_is_reference: bool = False,
+        noise: EKFNoise | None = None,
+        initial_hysteresis: float = 0.0,
+        label: str | None = None,
+        timestamp: str | None = None,
+        min_rest_s: float = 600.0,
+        capacity_forgetting: float = 1.0,
+        mapping: ColumnMapping | None = None,
+        strict: bool = True,
+    ) -> tuple[HistoryRecord, ParameterTrackingResult]:
+        """Ingest one new measurement record and append the estimates to :attr:`history`.
+
+        The filter and the parameter estimators run over the record. The resistance
+        estimate starts from the last one in the history made with the present
+        parameters, and capacity segments accumulate across records. If the history
+        has a baseline resistance factor for the present parameters, the filter is
+        corrected by the factor relative to it; a baseline belonging to other
+        parameters is ignored with a warning. The calibrated parameters are not
+        changed; see :meth:`recalibrate`.
+
+        ``capacity_forgetting`` (in (0, 1]) down-weights each older capacity segment by
+        this factor. With the default of 1, segments from the cell's whole recorded
+        life count equally, so the estimate lags behind a fading capacity.
+
+        A record whose content is already in the history is refused. Each record starts
+        its own time axis; no charge is counted between records.
+        """
+        record_data = self._as_cycling_data(data, mapping, strict, {})
+        data_hash = record_data.content_hash()
+        if self.history.contains(data_hash):
+            raise ParameterError("This record is already in the history.")
+        parameters, ocv = self._require_parameters(), self._require_ocv()
+        model_hash = self.parameter_hash
+        previous_std = self.history.latest("resistance_factor_std", model_hash=model_hash)
+        previous = self.history.latest("resistance_factor", model_hash=model_hash)
+        baseline = self.history.baseline_resistance_factor
+        if baseline is not None and self.history.baseline_model_hash != model_hash:
+            warnings.warn(
+                "The resistance baseline belongs to other model parameters and is not applied.",
+                CellTwinWarning,
+                stacklevel=2,
+            )
+            baseline = None
+        resistance = (
+            ResistanceEstimator()
+            if previous is None
+            else ResistanceEstimator(
+                initial_scale=previous,
+                # the cell may have changed since the last record
+                initial_std=max(previous_std or 0.0, RESISTANCE_STD_FLOOR),
+            )
+        )
+        capacity = CapacityEstimator(
+            parameters,
+            ocv,
+            min_rest_s=min_rest_s,
+            initial_hysteresis=initial_hysteresis,
+            current_interpolation=self.current_interpolation,
+            previous_segments=self.history.capacity_segments,
+            forgetting=capacity_forgetting,
+        )
+        tracker = ParameterTracker(
+            self.state_estimator(noise),
+            resistance=resistance,
+            capacity=capacity,
+            resistance_baseline=baseline,
+        )
+        temperature = record_data.temperature_c
+        keywords: dict[str, Any] = {}
+        if parameters.has_hysteresis:
+            keywords["initial_hysteresis"] = initial_hysteresis
+        result = tracker.run(
+            record_data.time_s,
+            record_data.current_a,
+            record_data.voltage_v,
+            initial_soc,
+            initial_soc_std,
+            temperature_c=temperature,
+            initial_soc_is_reference=initial_soc_is_reference,
+            **keywords,
+        )
+        time, current = record_data.time_s, record_data.current_a
+        discharged = np.sum(np.clip(current[:-1], 0.0, None) * np.diff(time)) / 3600.0
+        # an estimate stuck at the edge of the search range is not a measurement
+        has_capacity = bool(result.capacity_segments) and not capacity.estimate().at_search_bound
+        updates = result.n_resistance_updates
+        record = HistoryRecord(
+            data_hash=data_hash,
+            model_hash=model_hash,
+            label=label,
+            timestamp=timestamp,
+            duration_s=float(time[-1] - time[0]),
+            discharge_throughput_ah=float(discharged),
+            mean_temperature_c=(
+                float(np.nanmean(temperature))
+                if temperature is not None and np.isfinite(temperature).any()
+                else None
+            ),
+            final_soc=float(result.soc[-1]),
+            final_soc_std=float(result.soc_std[-1]),
+            capacity_ah=float(result.capacity_ah[-1]) if has_capacity else None,
+            capacity_std_ah=float(result.capacity_std_ah[-1]) if has_capacity else None,
+            new_capacity_segments=len(result.capacity_segments)
+            - len(self.history.capacity_segments),
+            resistance_factor=float(result.resistance_scale[-1]) if updates else None,
+            resistance_factor_std=float(result.resistance_scale_std[-1]) if updates else None,
+            resistance_updates=updates,
+        )
+        self.history.records.append(record)
+        self.history.capacity_segments = list(result.capacity_segments)
+        return record, result
+
+    def recalibrate(
+        self,
+        data: DataSource,
+        validation_data: DataSource,
+        *,
+        initial_soc: float,
+        validation_initial_soc: float,
+        parameters: Sequence[str] = ("R0",),
+        initial_hysteresis: float = 0.0,
+        validation_initial_hysteresis: float | None = None,
+        capacity_ah: float | None = None,
+        min_improvement: float = 0.05,
+        mapping: ColumnMapping | None = None,
+    ) -> RecalibrationReport:
+        """Refit chosen parameters on new data and adopt them only if they predict better.
+
+        The candidate is fitted on ``data``, starting from the current parameters, and
+        both parameter sets are evaluated on ``validation_data``, which must differ.
+        The candidate replaces the model only if its validation RMSE is lower by at
+        least ``min_improvement`` (a fraction). The previous parameters are kept in
+        :attr:`model_versions` and restored by :meth:`rollback`.
+
+        ``capacity_ah`` sets the capacity of the candidate, for example the latest
+        estimate in :attr:`history`. SOC-tabulated parameters keep their breakpoints.
+        Temperature-dependent parameter sets are not supported.
+        """
+        current = self._require_parameters()
+        if isinstance(current, TemperatureDependentParameters):
+            raise ParameterError(
+                "Recalibration of temperature-dependent parameters is not supported."
+            )
+        ocv = self._require_ocv()
+        calibration = self._as_cycling_data(data, mapping, True, {})
+        validation = self._as_cycling_data(validation_data, mapping, True, {})
+        if calibration.content_hash() == validation.content_hash():
+            raise ParameterError("validation_data must differ from the calibration data.")
+        if not 0.0 <= min_improvement < 1.0:
+            raise ParameterError("min_improvement must lie in [0, 1).")
+        capacity = float(current.capacity_ah if capacity_ah is None else capacity_ah)
+
+        trial = DigitalTwin(
+            capacity,
+            self.chemistry,
+            limits=self.limits,
+            current_interpolation=self.current_interpolation,
+            rest_threshold_a=self.rest_threshold_a,
+        )
+        trial.set_ocv_curve(ocv)
+        starting = current.with_values(capacity_ah=capacity)
+        trial.set_parameters(parameters=starting)
+        keywords: dict[str, Any] = {}
+        if isinstance(starting, SOCDependentParameters):
+            keywords = {"model": "thevenin_soc", "soc_breakpoints": starting.soc_breakpoints}
+        fit = trial.fit(
+            calibration,
+            parameters=parameters,
+            initial_soc=initial_soc,
+            initial_hysteresis=initial_hysteresis,
+            **keywords,
+        )
+
+        def score(model_parameters: CircuitParameters) -> ErrorMetrics:
+            trial.set_parameters(parameters=model_parameters)
+            return trial.evaluate(
+                validation,
+                initial_soc=validation_initial_soc,
+                initial_hysteresis=(
+                    initial_hysteresis
+                    if validation_initial_hysteresis is None
+                    else validation_initial_hysteresis
+                ),
+                on_limit="ignore",
+            ).metrics
+
+        before, after = score(current), score(fit.parameters)
+        adopted = bool(fit.success and after.rmse_v < (1.0 - min_improvement) * before.rmse_v)
+        if adopted:
+            self.model_versions.append(
+                ModelVersion(
+                    current,
+                    self._calibration_hash,
+                    self._calibration_temperature_c,
+                    self.fit_result,
+                )
+            )
+            self.parameters = fit.parameters
+            self.fit_result = fit
+            self.calibration_history.append(fit)
+            self._calibration_hash = trial._calibration_hash
+            self._calibration_temperature_c = trial._calibration_temperature_c
+        return RecalibrationReport(adopted, before, after, fit.parameters, fit)
+
+    def rollback(self) -> None:
+        """Restore the parameters in use before the last adopted recalibration."""
+        if not self.model_versions:
+            raise ParameterError("There is no earlier model version.")
+        version = self.model_versions.pop()
+        self.parameters = version.parameters
+        self.fit_result = version.fit_result
+        self._calibration_hash = version.calibration_hash
+        self._calibration_temperature_c = version.calibration_temperature_c
 
     def estimate_states(
         self,
@@ -789,8 +1063,14 @@ class DigitalTwin:
             )
         if self.evaluations:
             lines.append("  latest evaluation: " + str(self.evaluations[-1].metrics))
+        if len(self.history) or self.model_versions:
+            lines.append(
+                f"  history: {len(self.history)} records; {len(self.model_versions)} earlier "
+                "model versions"
+            )
         lines.append(
-            "  status: fixed calibrated parameters; states can be estimated online (EKF); "
-            "capacity and fast resistance can be tracked; no online recalibration yet"
+            "  status: states can be estimated online (EKF); capacity and fast resistance "
+            "can be tracked; circuit parameters change only through recalibrate(); no "
+            "thermal or ageing model"
         )
         return "\n".join(lines)

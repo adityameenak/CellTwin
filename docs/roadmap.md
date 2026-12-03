@@ -23,11 +23,11 @@ offset state; online capacity and fast-resistance estimation (see
 aged cells, and an unscented filter.
 
 ## 4. Digital-twin functionality
-Sequential ingestion of new measurements (done for states: `ExtendedKalmanFilter.step`), model recalibration,
-historical parameter tracking and prediction uncertainty. Versioned model serialization
-and separate live EKF checkpoint/resume are implemented (see [persistence](persistence.md)).
-Only once these exist will CellTwin describe its models as
-digital twins.
+Done (see [digital-twin layer](digital-twin.md)): sequential ingestion, recalibration
+accepted only if it predicts a separate record better, persistent parameter history and
+prediction with uncertainty, with model serialization and EKF checkpoint/resume (see
+[persistence](persistence.md)). Next: validation on an ageing cell, better-calibrated
+prediction bands in the cold.
 
 ## 5. Thermal modelling
 Lumped energy balance with irreversible (Joule and overpotential) heat, reversible
