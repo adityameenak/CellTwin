@@ -171,7 +171,8 @@ on two ageing cells:
 - [Samsung 50E](datasets/samsung_50e.md), 13 % capacity fade and about 20 % resistance
   growth: the resistance factor from ageing cycles followed the growth (2.3 % mean
   difference from 1 s pulses; a model-free step ratio gave 0.9 %), and capacity from
-  check-ups read 3.2 % high on average, outside its stated standard deviation every time.
+  check-ups read 3.2 % high on average, between 1 and 2 stated standard deviations off
+  every time. About half of that bias comes from the hysteresis correction at rests.
 - [Stanford M50T](datasets/stanford_m50t.md), 6 % capacity fade, no resistance growth:
   capacity read 0.4–2.8 % low without a hysteresis correction and 2.0–4.6 % high with a
   calibrated hysteresis model.

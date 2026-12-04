@@ -18,8 +18,17 @@ All notable changes are documented here. The format follows
   hysteresis model and only a discharge OCV curve, capacity read 2.0–4.6 % high.
 - `examples/samsung_50e_ageing.py` and its results page: resistance and capacity
   tracking on a cell whose resistance grew about 20 %. The resistance factor followed
-  the growth, as did a model-free step ratio; capacity read about 3 % high with error
-  bars far too narrow. Two ageing cells are not a validation.
+  the growth, as did a model-free step ratio; capacity read about 3 % high, about half
+  of it from the hysteresis correction at rests. Two ageing cells are not a validation.
+- `CapacityEstimator` settings `rest_hysteresis_v` and `hysteresis_uncertainty`.
+
+### Changed
+
+- With a hysteresis model, the capacity standard deviation now includes the uncertainty
+  of the hysteresis correction, which does not average out over rests. It is larger than
+  before; the capacity estimate is unchanged.
+- `CapacitySegment` has a `soc_change_bias` field, and history files are written with
+  `schema_version` 2. Version 1 files are still read.
 
 ## [0.2.0] - 2026-12-03
 

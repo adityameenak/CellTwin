@@ -191,12 +191,14 @@ All test cycles of a temperature were ingested one after another with `update`.
 |---|---|---|---|---|---|---|
 | Capacity segments | 12 | 11 | 11 | 10 | 7 | 7 |
 | Capacity error vs C/20 (%) | −11.6 | −0.7 | −1.3 | −2.3 | −2.5 | −1.6 |
-| Reported std (Ah) | 0.015 | 0.011 | 0.009 | 0.006 | 0.008 | 0.008 |
+| Reported std (Ah) | 0.064 | 0.061 | 0.025 | 0.024 | 0.016 | 0.017 |
 | Resistance factor, range over records | 0.55–0.80 | 0.64–0.93 | 0.62–0.80 | 0.59–0.84 | 0.79–0.85 | 0.83–0.88 |
 
-- **The capacity standard deviation shrinks as records accumulate, but the error does
-  not**: it is systematic. The final error is 1.7 to 19 reported standard deviations.
-  Do not read that number as accuracy.
+- **The capacity standard deviation is still not a measure of accuracy.** The error is
+  systematic, and the final error is 0.3 to 4.5 reported standard deviations. Without
+  the [hysteresis correction](parameter-tracking.md#the-hysteresis-correction) term,
+  added later, the standard deviations were 0.006 to 0.015 Ah and the errors 1.7 to 19
+  of them.
 - The resistance factor scatters from record to record although the cell did not change.
   A real change smaller than that scatter could not be seen, and at 10 °C and below the
   scatter is large.
@@ -224,7 +226,8 @@ changed R0 alone is not evidence of ageing.
 
 ## Limitations
 
-- No validation on an ageing cell; no thermal or ageing model inside the twin.
+- The twin as a whole has not been validated on an ageing cell; it holds no thermal or
+  ageing model.
 - Prediction bands are not calibrated, above all in the cold.
 - The reported capacity and resistance uncertainties are too small.
 - Logging gaps are integrated across by the filter.

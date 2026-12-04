@@ -23,6 +23,34 @@ them it keeps its prior. An estimate at the edge of the search range (30–170 %
 prior) is flagged and not applied to the filter. A flat OCV curve (as for LFP cells) makes each rest reading
 very uncertain, which the reported standard deviation reflects.
 
+### The hysteresis correction
+
+With a hysteresis model, the model's hysteresis voltage is removed from each rest
+voltage before it is read as SOC. That value is fitted to the response **under load**
+and need not equal what is left in a rested cell. On the
+[Samsung cell](datasets/samsung_50e.md) the fit gave 27.6 mV, while voltages rested after charging
+differed from the OCV curve by 1 to 17 mV between SOC 0.2 and 0.95, and the correction
+caused about half of the capacity bias.
+
+An error in this value acts the same way at every rest, so more segments do not reduce
+it. The reported standard deviation therefore includes it separately:
+`hysteresis_uncertainty` is its relative standard uncertainty (default 1.0, that is,
+as large as the correction). This widens the error bar and leaves the estimate
+unchanged. If you have measured the rested hysteresis, pass it:
+
+```python
+CapacityEstimator(
+    cell.parameters,
+    cell.ocv_curve,
+    rest_hysteresis_v=0.005,  # measured; example value
+    hysteresis_uncertainty=0.5,
+)
+```
+
+Both settings are new and apply to `CapacityEstimator` built directly; the twin's
+`update` and `parameter_tracker` use the defaults. The default of 1.0 was chosen after
+seeing that error bars were too narrow on aged cells, so those cells do not test it.
+
 Reference: G. L. Plett, "Recursive approximate weighted total least squares estimation
 of battery cell total capacity", *Journal of Power Sources* 196(4), 2319–2331, 2011,
 doi:10.1016/j.jpowsour.2010.09.048. CellTwin minimizes the cost over the stored
@@ -111,10 +139,12 @@ independent measurement.
 | Cycles | 12 | 11 | 11 | 10 | 7 | 7 |
 | Median error (%) | −11.7 | −0.7 | −1.5 | −2.1 | −2.8 | −1.7 |
 | Largest error (%) | −12.4 | −1.4 | −2.8 | −3.2 | −3.0 | −2.0 |
-| Within 2 reported σ (%) | 0 | 100 | 55 | 10 | 0 | 43 |
+| Within 2 reported σ (%) | 0 | 100 | 82 | 40 | 14 | 71 |
 
-- **The reported standard deviation is too small.** It covers random scatter, not
-  systematic error from short rests or the OCV curve.
+- **The reported standard deviation is still too small.** It includes the
+  [hysteresis correction](#the-hysteresis-correction) but not systematic error from
+  short rests or the OCV curve. Before that term was added, the share within 2σ was 0,
+  100, 55, 10, 0 and 43 %.
 - At −20 °C the estimate is clearly unusable. A likely cause is that 10 minutes of rest
   is far too short in the cold; this was not tested separately.
 - One −10 °C cycle has a 416 s gap in the record while current flows. Its segment is
@@ -122,7 +152,7 @@ independent measurement.
 
 From the HPPC rest points (2–3 segments per temperature; this test also calibrated the
 model's dynamics) the errors were +1.6 to +1.8 % at 10–40 °C, −2.8 % at −20 °C, +4.7 %
-at −10 °C and +9.7 % at 0 °C, with standard deviations of 0.09–0.21 Ah.
+at −10 °C and +9.7 % at 0 °C, with standard deviations of 0.12–0.30 Ah.
 
 ### Resistance with an emulated change
 
@@ -182,8 +212,9 @@ The estimate follows the direction and rough size of a large real change, within
   step ratio did about as well. On the [Stanford cell](datasets/stanford_m50t.md)
   resistance did not grow.
 - Capacity can be biased by several percent. On the Samsung cell it read 2.7–3.8 % high,
-  with an OCV curve midway between charge and discharge, and its standard deviations
-  were far too narrow. On the Stanford cell, where only a discharge curve is available,
+  with an OCV curve midway between charge and discharge, about half of it from the
+  [hysteresis correction](#the-hysteresis-correction), and every error was between 1 and 2
+  standard deviations. On the Stanford cell, where only a discharge curve is available,
   it read low or high depending on whether the model had hysteresis.
 - With a hysteresis model, an OCV curve midway between charge and discharge is the
   consistent choice, but on these data it did not by itself remove the bias.

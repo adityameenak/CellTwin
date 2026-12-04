@@ -42,7 +42,7 @@ from celltwin.core.persistence import (
 from celltwin.estimation.capacity import CapacitySegment
 from celltwin.exceptions import ModelFormatError, ParameterError
 
-HISTORY_SCHEMA_VERSION = 1
+HISTORY_SCHEMA_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -213,8 +213,11 @@ def _record(document: Any) -> HistoryRecord:
     return HistoryRecord(**values)
 
 
-def _segment(document: Any) -> CapacitySegment:
-    values = _object(document, {f.name for f in fields(CapacitySegment)})
+def _segment(document: Any, version: int) -> CapacitySegment:
+    names = {f.name for f in fields(CapacitySegment)}
+    if version == 1:
+        names.remove("soc_change_bias")  # added in version 2; zero for older segments
+    values = _object(document, names)
     segment = CapacitySegment(**{name: _number(value) for name, value in values.items()})
     if segment.charge_std_ah < 0.0 or not segment.soc_change_std > 0.0:
         raise ModelFormatError("Segment uncertainties are invalid.")
@@ -229,7 +232,8 @@ def _restore(document: Any) -> CellHistory:
     )
     if doc["format"] != "celltwin.history":
         raise ModelFormatError("Not a CellTwin history document.")
-    if type(doc["schema_version"]) is not int or doc["schema_version"] != HISTORY_SCHEMA_VERSION:
+    version = doc["schema_version"]
+    if type(version) is not int or version not in (1, HISTORY_SCHEMA_VERSION):
         raise ModelFormatError(f"Unsupported schema_version: {doc['schema_version']!r}.")
     baseline = _object(doc["baseline"], {"capacity_ah", "resistance_factor", "model_hash"})
     model_hash = _text(baseline["model_hash"])
@@ -241,7 +245,7 @@ def _restore(document: Any) -> CellHistory:
         raise ModelFormatError("records and capacity_segments must be lists.")
     return CellHistory(
         [_record(r) for r in records],
-        [_segment(s) for s in segments],
+        [_segment(s, version) for s in segments],
         _positive_or_none(baseline["capacity_ah"]),
         _positive_or_none(baseline["resistance_factor"]),
         model_hash,

@@ -20,6 +20,8 @@ the aged records.
 
 Two follow-ups were added after those results had been seen, and are printed as such:
 a 0.6 s window, and voltage step over current step on the ageing cycles with no model.
+The last section, added later still, looks for the cause of the capacity bias: rest
+voltages against the OCV curve, and capacity with no hysteresis correction at rests.
 
 Resistances are compared as ratios to the first record of the same kind. This is one
 cell. Needs the files listed in ``docs/datasets/samsung_50e.md``. Run from the
@@ -45,7 +47,13 @@ import numpy as np
 import pandas as pd
 from matplotlib.ticker import MaxNLocator
 
-from celltwin import DigitalTwin, EKFNoise, ParameterTracker, ResistanceEstimator
+from celltwin import (
+    CapacityEstimator,
+    DigitalTwin,
+    EKFNoise,
+    ParameterTracker,
+    ResistanceEstimator,
+)
 from celltwin.data import ColumnMapping, CyclingData, from_dataframe
 from celltwin.estimation import pseudo_ocv_from_low_rate_test
 from celltwin.exceptions import CellTwinWarning
@@ -201,6 +209,51 @@ def cycling_tracker(cell: DigitalTwin, noise: EKFNoise, window_s: float) -> Para
     return ParameterTracker(
         cell.state_estimator(noise), resistance=ResistanceEstimator(window_s=window_s)
     )
+
+
+def rest_offsets(cell: DigitalTwin, noise: EKFNoise, record: Record) -> pd.DataFrame:
+    """Rested voltage minus the OCV curve at the counted SOC, after the C/20 test.
+
+    SOC is counted from the end of the C/20 discharge with the C/20 capacity.
+    """
+    data, step = record
+    t, i, v = data.time_s, data.current_a, data.voltage_v
+    curve = cell.state_estimator(noise).ocv_curve
+    discharged = np.concatenate(([0.0], np.cumsum(i[:-1] * np.diff(t)))) / 3600.0
+    empty = int(np.flatnonzero(step == DISCHARGE_STEP)[-1])
+    soc = (discharged[empty] - discharged) / cell.parameters.capacity_ah
+    resting = np.abs(i) <= NOMINAL_AH / 100.0
+    edges = np.flatnonzero(np.diff(resting.astype(int))) + 1
+    rows = []
+    for a, b in itertools.pairwise(np.concatenate(([0], edges, [len(t)]))):
+        last = b - 1
+        if a <= empty or not resting[a] or t[last] - t[a] < 590.0 or not 0 <= soc[last] <= 1:
+            continue
+        rows.append(
+            {
+                "soc": float(soc[last]),
+                "after": "discharge" if i[a - 1] > 0 else "charge",
+                "rest_s": float(t[last] - t[a]),
+                "offset_mv": 1e3 * float(v[last] - curve(np.array([soc[last]]))[0]),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def capacity_only(
+    cell: DigitalTwin, noise: EKFNoise, record: Record, **settings: Any
+) -> tuple[float, float]:
+    """Capacity and standard deviation from the capacity estimator alone."""
+    data, _ = record
+    template = cell.state_estimator(noise)
+    estimator = CapacityEstimator(template.parameters, template.ocv_curve, **settings)
+    for sample in zip(
+        data.time_s, data.current_a, data.voltage_v, data.temperature_c, strict=True
+    ):
+        estimator.step(*sample)
+    estimator.finalize()
+    estimate = estimator.estimate()
+    return estimate.capacity_ah, estimate.std_ah
 
 
 def compare(table: pd.DataFrame, label: str, column: str = "ratio_estimated") -> None:
@@ -402,6 +455,12 @@ def main() -> None:
         )
     within = int(((aged.estimate_ah - aged.capacity_ah).abs() <= aged.estimate_std_ah).sum())
     print(f"  within one standard deviation: {within} of {len(aged)}")
+    twice = int(((aged.estimate_ah - aged.capacity_ah).abs() <= 2 * aged.estimate_std_ah).sum())
+    print(f"  within two standard deviations: {twice} of {len(aged)}")
+    print(
+        f"  standard deviation: {aged.estimate_std_ah.min():.3f} to "
+        f"{aged.estimate_std_ah.max():.3f} Ah"
+    )
     closer = int((aged.error_pct.abs() < aged.no_update_error_pct.abs()).sum())
     print(f"  closer than no update: {closer} of {len(aged)}")
     first_row, last_row = checkups.iloc[0], checkups.iloc[-1]
@@ -419,6 +478,29 @@ def main() -> None:
         estimate = float(checkups[checkups.file == name].estimate_ah.iloc[0])
         gap = 100 * (estimate / slow - 1)
         print(f"  {name}: C/20 discharge {slow:.3f} Ah, estimate {gap:+.1f} % against it")
+
+    banner("6. Follow-up: where the capacity bias comes from")
+    print(f"  fitted hysteresis: {1e3 * cell.parameters.hysteresis_v:.1f} mV")
+    print("  rested voltage minus OCV curve, first check-up [mV]:")
+    offsets = rest_offsets(cell, noise, first)
+    print(offsets.to_string(index=False, float_format=lambda v: f"{v:.3f}"))
+    errors = []
+    for row in checkups.itertuples():
+        record = first if row.file == FIRST else load(args.data_dir, row.file)[0]
+        capacity, std = capacity_only(cell, noise, record, rest_hysteresis_v=0.0)
+        errors.append((row.file, capacity, std, 100.0 * (capacity / row.capacity_ah - 1.0)))
+    none = np.array([e[3] for e in errors[1:]])
+    print(
+        f"  no correction at rests, 15 aged check-ups: mean {none.mean():+.1f} %, "
+        f"worst {none[np.argmax(np.abs(none))]:+.1f} %"
+    )
+    for name, capacity, std, _ in (errors[0], errors[-1]):
+        record, _ = load(args.data_dir, name)
+        data, step = record
+        dt = np.diff(data.time_s, prepend=data.time_s[0])
+        slow = float(np.sum((data.current_a * dt)[step == DISCHARGE_STEP]) / 3600.0)
+        gap = 100 * (capacity / slow - 1)
+        print(f"  {name}: {capacity:.3f} ± {std:.3f} Ah, {gap:+.1f} % against C/20 {slow:.3f} Ah")
 
     figure = args.output_dir / "samsung_50e_ageing.png"
     plot(cycling, checkups, figure)

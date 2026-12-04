@@ -413,7 +413,7 @@ for that, see the experimental results above.
   which does not validate them. On a [Samsung 50E cell](docs/datasets/samsung_50e.md)
   the resistance factor followed a growth of about 20 % in repetitive ageing cycles, but
   a model-free step ratio did about as well; capacity from check-ups read about 3 % high,
-  with error bars far too narrow. On a [Stanford M50T cell](docs/datasets/stanford_m50t.md),
+  with error bars still somewhat narrow. On a [Stanford M50T cell](docs/datasets/stanford_m50t.md),
   whose resistance did not grow, capacity read low or high depending on the model.
 - Ageing forecasts are unreliable on the NASA cells.
 - The optional electrochemical models borrow another cell's parameter set and are worse

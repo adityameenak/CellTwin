@@ -94,6 +94,8 @@ pandas/JSON boundaries and SciPy calls still use some `Any` types.
 (`CellHistory.load` reads it back): one record per ingested measurement file, the
 capacity segments and the baseline. It holds content hashes, not measurements. A saved
 model contains neither the history nor earlier model versions from recalibration.
+History files have `schema_version: 2`; version 1 files are still read, with no common
+[hysteresis uncertainty](parameter-tracking.md#the-hysteresis-correction) on their segments.
 
 ## Resuming a live EKF
 

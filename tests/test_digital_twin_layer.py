@@ -174,7 +174,9 @@ def test_history_round_trip_and_continuation(tmp_path, ocv):
 @pytest.mark.parametrize(
     "mutation",
     [
-        lambda d: d.update(schema_version=2),
+        lambda d: d.update(schema_version=3),
+        lambda d: d.update(schema_version=1),  # version 1 has no bias field
+        lambda d: d["capacity_segments"][0].pop("soc_change_bias"),
         lambda d: d.update(format="celltwin.model"),
         lambda d: d.update(extra=1),
         lambda d: d["baseline"].update(capacity_ah=-1.0),
@@ -194,6 +196,21 @@ def test_malformed_history_is_rejected(mutation, tmp_path, ocv):
     path.write_text(json.dumps(document))
     with pytest.raises(ModelFormatError):
         CellHistory.load(path)
+
+
+def test_version_1_history_is_still_read(tmp_path, ocv):
+    cell = cell_with(ocv)
+    update(cell, record(ocv, NEW))
+    path = cell.history.save(tmp_path / "history.json")
+    document = json.loads(path.read_text())
+    document["schema_version"] = 1
+    for segment in document["capacity_segments"]:
+        del segment["soc_change_bias"]
+    path.write_text(json.dumps(document))
+    restored = CellHistory.load(path)
+    assert restored.capacity_segments
+    assert all(s.soc_change_bias == 0.0 for s in restored.capacity_segments)
+    assert restored.records == cell.history.records
 
 
 def test_empty_history(tmp_path):

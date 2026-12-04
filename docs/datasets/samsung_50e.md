@@ -122,22 +122,22 @@ estimator's scatter. Estimate and reference come from the same records.
 
 | Check-up | Measured, 1C [Ah] | Estimate ± std [Ah] | Error |
 |---|---|---|---|
-| 0 | 4.885 | 5.019 ± 0.028 | +2.7 % |
-| 1 | 4.808 | 4.949 ± 0.025 | +2.9 % |
-| 2 | 4.764 | 4.903 ± 0.028 | +2.9 % |
-| 3 | 4.732 | 4.871 ± 0.027 | +2.9 % |
-| 4 | 4.683 | 4.823 ± 0.027 | +3.0 % |
-| 5 | 4.647 | 4.787 ± 0.031 | +3.0 % |
-| 6 | 4.616 | 4.754 ± 0.028 | +3.0 % |
-| 7 | 4.561 | 4.701 ± 0.039 | +3.1 % |
-| 8 | 4.522 | 4.662 ± 0.043 | +3.1 % |
-| 9 | 4.478 | 4.627 ± 0.053 | +3.3 % |
-| 10 | 4.437 | 4.577 ± 0.048 | +3.2 % |
-| 11 | 4.400 | 4.540 ± 0.051 | +3.2 % |
-| 12 | 4.360 | 4.508 ± 0.058 | +3.4 % |
-| 13 | 4.319 | 4.460 ± 0.059 | +3.3 % |
-| 14 | 4.279 | 4.422 ± 0.059 | +3.4 % |
-| 15 | 4.239 | 4.402 ± 0.028 | +3.8 % |
+| 0 | 4.885 | 5.019 ± 0.095 | +2.7 % |
+| 1 | 4.808 | 4.949 ± 0.104 | +2.9 % |
+| 2 | 4.764 | 4.903 ± 0.095 | +2.9 % |
+| 3 | 4.732 | 4.871 ± 0.097 | +2.9 % |
+| 4 | 4.683 | 4.823 ± 0.106 | +3.0 % |
+| 5 | 4.647 | 4.787 ± 0.097 | +3.0 % |
+| 6 | 4.616 | 4.754 ± 0.093 | +3.0 % |
+| 7 | 4.561 | 4.701 ± 0.102 | +3.1 % |
+| 8 | 4.522 | 4.662 ± 0.105 | +3.1 % |
+| 9 | 4.478 | 4.627 ± 0.109 | +3.3 % |
+| 10 | 4.437 | 4.577 ± 0.108 | +3.2 % |
+| 11 | 4.400 | 4.540 ± 0.110 | +3.2 % |
+| 12 | 4.360 | 4.508 ± 0.112 | +3.4 % |
+| 13 | 4.319 | 4.460 ± 0.115 | +3.3 % |
+| 14 | 4.279 | 4.422 ± 0.116 | +3.4 % |
+| 15 | 4.239 | 4.402 ± 0.105 | +3.8 % |
 
 - Over the 15 aged check-ups the estimate was **3.2 % high on average, 3.8 % at worst**.
   Keeping the new cell's capacity would have been 8.2 % high on average and 15.2 % at the
@@ -147,18 +147,51 @@ estimator's scatter. Estimate and reference come from the same records.
 - It reads high already on the new cell (+2.7 %), the check-up used for calibration.
   The 1C reference is itself below the C/20 capacity; against C/20, available at the
   first and last check-ups, the estimate was 2.0 % and 2.2 % high.
-- **The error bars are far too narrow**: none of the 15 aged estimates lies within one
-  stated standard deviation (0.025 to 0.059 Ah against errors of about 0.14 Ah).
-- The OCV curve here is midway between charge and discharge. The estimate still reads
-  high, so such a curve does not by itself remove the bias. Its cause has not been
-  established.
+- **The error bars are still narrow**: no aged estimate lies within one stated standard
+  deviation, and all lie within two (errors of 1.2 to 1.6 standard deviations). As first
+  run, the standard deviations were 0.025 to 0.059 Ah against errors of about 0.14 Ah;
+  they now include the uncertainty of the [hysteresis
+  correction](../parameter-tracking.md#the-hysteresis-correction), added after seeing
+  that result.
+
+### Where the bias comes from (follow-up)
+
+Looked into after the results above were seen.
+
+The model's hysteresis, 27.6 mV, is fitted to the response under load, and the capacity
+estimator removes it from every rest voltage. Rested voltages on the first check-up do
+not show that much. Voltage after a charge and a 25 minute rest, minus the OCV curve at
+the counted SOC:
+
+| SOC | 0.05 | 0.10 | 0.20 | 0.30 | 0.40 | 0.50 | 0.60 | 0.69 | 0.79 | 0.89 | 0.94 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Offset [mV] | 89 | 66 | 15 | 17 | 8 | 6 | 14 | 7 | 5 | 2 | 1 |
+
+After a 15 hour rest at SOC 0.80 the offset was 1 mV. The large values at low SOC are
+likely incomplete relaxation. Rests after a discharge at middle SOC are not in these
+files, so hysteresis itself cannot be measured from both sides.
+
+With no correction at rests (`rest_hysteresis_v=0`, a bounding case, not a measured
+value), the 15 aged estimates were 1.5 % high on average (2.0 % at worst) instead of
+3.2 %. At the first and last check-ups they were 0.5 % and 0.4 % above C/20. So, on
+this cell:
+
+- about **half** of the bias against 1C comes from the hysteresis correction;
+- most of the rest is the reference: capacity read on a C/20-based OCV curve is a
+  low-rate capacity, and the 1C discharges give 0.7 to 1.6 % less than C/20;
+- about 0.5 % remains unexplained, known only at the two check-ups with a C/20 test.
+
+The default has not been changed to no correction: that would be choosing a setting from
+these results, and on the Stanford cell leaving the correction out reads low.
 
 ## What this does and does not show
 
 On one cell that lost 13 % of its capacity and gained about 20 % in resistance, using
 only a model from its first check-up, the resistance factor from the ageing records
 followed the measured growth to within a few percent, and capacity from check-ups
-followed the measured decline while reading about 3 % high.
+followed the measured decline while reading about 3 % high against 1C (2 % against
+C/20). The hysteresis correction accounts for about half of the first figure and most of
+the second.
 
 It does **not** validate capacity or resistance tracking:
 

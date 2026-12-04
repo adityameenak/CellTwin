@@ -29,11 +29,23 @@ this introduces is neglected.
 Rest points
 -----------
 A rest is a run of samples with :math:`|I| \le` ``rest_current_a`` lasting at least
-``min_rest_s``. Its last measured voltage, corrected for the model's hysteresis,
+``min_rest_s``. Its last measured voltage, corrected for hysteresis,
 is inverted through the OCV curve. Remaining polarization is not modelled and must be
 covered by ``rest_voltage_std_v``. A segment is formed between two rest points (or a
 known SOC given with :meth:`CapacityEstimator.set_soc_anchor`) whose SOC differs by at
 least ``min_soc_change``.
+
+Hysteresis correction
+---------------------
+The correction is the hysteresis voltage times the tracked hysteresis state. The model's
+value comes from fitting the response under load and need not equal the hysteresis left
+in a rested cell. An error in it has the same cause at every rest, so unlike the other
+errors it does **not** average out over segments. It is therefore added to the standard
+deviation separately: with relative standard uncertainty :math:`f`
+(``hysteresis_uncertainty``), the SOC of each rest shifts by :math:`f V_h / (dU/dz)`
+times one common unknown, and the resulting first-order change of :math:`Q` is added in
+quadrature. It does not change the estimate itself. If the rested hysteresis has been
+measured, pass it as ``rest_hysteresis_v``.
 
 Nothing is filled in: a missing current, or a time gap longer than ``max_gap_s`` while
 current flows, discards the open segment (counted in
@@ -74,7 +86,9 @@ class CapacitySegment:
     """One charge/SOC observation between two rest points.
 
     ``charge_ah`` is the net discharged charge and ``soc_change`` the SOC *decrease*
-    over the segment (both negative for a charging segment).
+    over the segment (both negative for a charging segment). ``soc_change_bias`` is the
+    shift of ``soc_change`` for a one-standard-deviation error of the hysteresis
+    correction, common to all segments.
     """
 
     start_time_s: float
@@ -83,6 +97,7 @@ class CapacitySegment:
     soc_change: float
     charge_std_ah: float
     soc_change_std: float
+    soc_change_bias: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -113,6 +128,7 @@ class _Anchor:
     position: _Position
     soc: float
     soc_std: float
+    soc_bias: float = 0.0
 
 
 class CapacityEstimator:
@@ -134,7 +150,12 @@ class CapacityEstimator:
     min_rest_s
         Shortest rest that yields a rest point.
     rest_voltage_std_v
-        Uncertainty of a rest voltage as an OCV reading.
+        Uncertainty of a rest voltage as an OCV reading, independent between rests.
+    rest_hysteresis_v
+        Hysteresis voltage left in a rested cell; defaults to the model's value. Needs a
+        model with hysteresis, which supplies the hysteresis state.
+    hysteresis_uncertainty
+        Relative standard uncertainty of that voltage, common to all rests.
     min_soc_change
         Smallest SOC difference between the two ends of a segment.
     current_std_a, current_offset_std_a
@@ -163,6 +184,8 @@ class CapacityEstimator:
         rest_current_a: float | None = None,
         min_rest_s: float = 600.0,
         rest_voltage_std_v: float = 0.01,
+        rest_hysteresis_v: float | None = None,
+        hysteresis_uncertainty: float = 1.0,
         min_soc_change: float = 0.3,
         current_std_a: float = 0.0,
         current_offset_std_a: float = 0.0,
@@ -189,9 +212,15 @@ class CapacityEstimator:
             ("min_rest_s", min_rest_s),
             ("current_std_a", current_std_a),
             ("current_offset_std_a", current_offset_std_a),
+            ("hysteresis_uncertainty", hysteresis_uncertainty),
         ):
             if not (np.isfinite(value) and value >= 0.0):
                 raise ParameterError(f"{name} must be non-negative and finite.")
+        if rest_hysteresis_v is not None:
+            if not (np.isfinite(rest_hysteresis_v) and rest_hysteresis_v >= 0.0):
+                raise ParameterError("rest_hysteresis_v must be non-negative and finite.")
+            if not parameters.has_hysteresis:
+                raise ParameterError("rest_hysteresis_v needs a model with hysteresis.")
         if not 0.0 < min_soc_change <= 1.0:
             raise ParameterError("min_soc_change must lie in (0, 1].")
         if not 0.0 < forgetting <= 1.0:
@@ -202,6 +231,8 @@ class CapacityEstimator:
         self.ocv_curve = ocv_curve
         self.min_rest_s = min_rest_s
         self.rest_voltage_std_v = rest_voltage_std_v
+        self.rest_hysteresis_v = rest_hysteresis_v
+        self.hysteresis_uncertainty = hysteresis_uncertainty
         self.min_soc_change = min_soc_change
         self.current_std_a = current_std_a
         self.current_offset_std_a = current_offset_std_a
@@ -345,16 +376,24 @@ class CapacityEstimator:
             direction = math.copysign(1.0, mean)
             self._hysteresis = math.exp(-x) * self._hysteresis + math.expm1(-x) * direction
 
-    def _rest_soc(self, voltage_v: float, temperature: float | None) -> tuple[float, float] | None:
-        """SOC and its uncertainty from a rested voltage, or None outside the OCV range."""
+    def _rest_soc(
+        self, voltage_v: float, temperature: float | None
+    ) -> tuple[float, float, float] | None:
+        """SOC, its independent and its common uncertainty from a rested voltage.
+
+        None if the voltage is outside the OCV range.
+        """
         curve = self.ocv_curve
         low, high = float(curve.voltage_v[0]), float(curve.voltage_v[-1])
         offset = 0.0
         soc = 0.5
         for _ in range(3 if self.parameters.has_hysteresis else 1):
             if self.parameters.has_hysteresis:
-                values = _values(self.parameters, np.array([soc]), temperature)
-                offset = float(values.hysteresis_v[0]) * self._hysteresis  # type: ignore[index]
+                magnitude = self.rest_hysteresis_v
+                if magnitude is None:
+                    values = _values(self.parameters, np.array([soc]), temperature)
+                    magnitude = float(values.hysteresis_v[0])  # type: ignore[index]
+                offset = magnitude * self._hysteresis
             relaxed = voltage_v - offset
             if not low <= relaxed <= high:
                 return None
@@ -362,7 +401,8 @@ class CapacityEstimator:
         slope = float(curve.derivative(np.array([soc]))[0])
         if not slope > 0.0:
             return None
-        return soc, max(self.rest_voltage_std_v / slope, MIN_SOC_STD)
+        soc_std = max(self.rest_voltage_std_v / slope, MIN_SOC_STD)
+        return soc, soc_std, self.hysteresis_uncertainty * offset / slope
 
     def _close_rest(self) -> bool:
         if self._rest_used or self._rest_start is None or self._rest_sample is None:
@@ -397,6 +437,7 @@ class CapacityEstimator:
                 change,
                 charge_std / SECONDS_PER_HOUR,
                 math.hypot(old.soc_std, new.soc_std),
+                old.soc_bias - new.soc_bias,
             )
         )
         self._anchor = new
@@ -438,5 +479,11 @@ class CapacityEstimator:
         reduced = data_cost(q) / max(float(np.sum(weight)) - 1.0, 1.0)
         sigma = math.sqrt(2.0 / curvature) if curvature > 0.0 else std
         sigma *= math.sqrt(max(reduced, 1.0))
+        # common hysteresis error: first-order shift of the minimum, added separately
+        bias = np.array([s.soc_change_bias for s in self.segments])
+        variance = charge_var + q**2 * change_var
+        information = float(np.sum(weight * change**2 / variance)) + 1.0 / std**2
+        shift = q * float(np.sum(weight * change * bias / variance)) / information
+        sigma = math.hypot(sigma, shift)
         at_bound = best in (0, grid.size - 1)
         return CapacityEstimate(q, sigma, n, reduced, at_bound)

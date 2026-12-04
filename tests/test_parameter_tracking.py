@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 
 import numpy as np
 import pytest
@@ -326,6 +327,78 @@ def test_known_soc_anchor_and_hysteresis_correction(ocv):
     feed(estimator, constant_current(0, 3600, 1.5) + ending)
     (segment,) = estimator.segments
     assert segment.soc_change == pytest.approx(0.6, abs=1e-3)
+
+
+def cycled(ocv, repeats):
+    """Rest-discharge-rest-charge repeats of a 2.5 Ah cell with *no* rest hysteresis."""
+    samples, start = rest(0, 900, ocv, 0.9), 900
+    for _ in range(repeats):
+        for current, soc in ((1.5, 0.3), (-1.5, 0.9)):
+            samples += constant_current(start, 3600, current)
+            samples += rest(start + 3600, 900, ocv, soc)
+            start += 4500
+    return samples
+
+
+def estimate_cycled(ocv, repeats, **settings):
+    parameters = NEW.with_values(hysteresis_v=0.02, hysteresis_rate=100.0)
+    estimator = CapacityEstimator(
+        parameters, ocv, initial_hysteresis=1.0, max_gap_s=200.0, prior_std_ah=100.0, **settings
+    )
+    feed(estimator, cycled(ocv, repeats))
+    return estimator, estimator.estimate()
+
+
+def test_wrong_hysteresis_correction_is_covered_by_the_standard_deviation(ocv):
+    # the model corrects 20 mV that the rested cell does not have
+    _, ignored = estimate_cycled(ocv, 3, hysteresis_uncertainty=0.0)
+    _, default = estimate_cycled(ocv, 3)
+    _, measured = estimate_cycled(ocv, 3, rest_hysteresis_v=0.0)
+    assert default.capacity_ah == ignored.capacity_ah  # only the uncertainty differs
+    error = abs(default.capacity_ah - 2.5)
+    assert error > 3.0 * ignored.std_ah  # biased, and unaware of it
+    assert error < 1.5 * default.std_ah
+    assert measured.capacity_ah == pytest.approx(2.5, abs=0.002)
+
+
+def test_common_hysteresis_error_does_not_average_out(ocv):
+    few, many = (estimate_cycled(ocv, n)[1] for n in (1, 8))
+    independent = [estimate_cycled(ocv, n, hysteresis_uncertainty=0.0)[1].std_ah for n in (1, 8)]
+    assert independent[1] < 0.5 * independent[0]
+    assert many.std_ah > 0.8 * few.std_ah
+
+
+def test_common_error_of_one_segment_and_its_cancellation(ocv):
+    # one exact segment: dQ/Q = d(SOC change)/(SOC change)
+    estimator = CapacityEstimator(NEW, ocv, prior_std_ah=100.0)
+    estimator.segments = [CapacitySegment(0.0, 1.0, 1.25, 0.5, 0.0, 0.01, 0.02)]
+    independent = 2.5 * 0.01 / 0.5
+    assert estimator.estimate().std_ah == pytest.approx(
+        math.hypot(independent, 2.5 * 0.02 / 0.5), rel=0.05
+    )
+    # equal bias at both ends of a segment leaves no common error
+    parameters = NEW.with_values(hysteresis_v=0.02, hysteresis_rate=100.0)
+    same = CapacityEstimator(parameters, ocv, initial_hysteresis=-1.0, max_gap_s=200.0)
+    first = [(t, i, v - 0.02) for t, i, v in rest(0, 900, ocv, 0.7)]
+    last = [(t, i, v - 0.02) for t, i, v in rest(4500, 900, ocv, 0.3)]
+    feed(same, first + constant_current(900, 3600, 1.0) + last)
+    (segment,) = same.segments
+    slopes = ocv.derivative(np.array([0.7, 0.3]))
+    assert segment.soc_change_bias == pytest.approx(-0.02 / slopes[0] + 0.02 / slopes[1], rel=0.01)
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [{"hysteresis_uncertainty": -1.0}, {"rest_hysteresis_v": -0.01}, {"rest_hysteresis_v": 0.0}],
+)
+def test_hysteresis_settings_validation(settings, ocv):
+    parameters = (
+        NEW
+        if settings == {"rest_hysteresis_v": 0.0}
+        else NEW.with_values(hysteresis_v=0.02, hysteresis_rate=100.0)
+    )
+    with pytest.raises(ParameterError):
+        CapacityEstimator(parameters, ocv, **settings)
 
 
 def test_capacity_estimator_validation(ocv):
