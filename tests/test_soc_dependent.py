@@ -207,9 +207,30 @@ def test_unexcited_breakpoint_is_flagged(ocv, soc_hppc_noise_free):
     assert any("rank deficient" in m and "R0@0" in m for m in messages)
 
 
+@pytest.mark.filterwarnings("ignore::celltwin.exceptions.IdentifiabilityWarning")
+def test_first_difference_penalty_holds_unexcited_breakpoints(ocv, soc_hppc_noise_free):
+    data = soc_hppc_noise_free  # SOC never falls below ~0.097
+    breakpoints = np.concatenate(([0.0, 0.05], BREAKPOINTS))
+    # an initial guess that is badly wrong exactly where there are no data
+    guess = _true_table(breakpoints)
+    wrong = guess.r1_ohm.copy()
+    wrong[:2] = (0.4, 0.2)
+    guess = guess.with_values(r1_ohm=wrong)
+    args = (data.time_s, data.current_a, data.voltage_v, ocv, 3.0, breakpoints)
+    options = {"initial_soc": 1.0, "initial_guess": guess}
+    plain = fit_thevenin_soc_dependent(*args, **options)
+    held = fit_thevenin_soc_dependent(*args, **options, smoothing_v=1e-4, smoothing_order=1)
+    # without a penalty nothing pins the value down: it ends far from its neighbours
+    assert plain.parameters.r1_ohm[0] > 5 * plain.parameters.r1_ohm[2]
+    np.testing.assert_allclose(held.parameters.r1_ohm[:2], held.parameters.r1_ohm[2], rtol=0.05)
+    np.testing.assert_allclose(held.parameters.r1_ohm[3:], _true_table().r1_ohm[1:], rtol=0.1)
+    assert any("first differences" in note for note in held.notes)
+
+
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
+        ({"smoothing_order": 3}, "1 or 2"),
         ({"parameters": ["SOC0"]}, "Unknown parameter"),
         ({"parameters": []}, "non-empty"),
         ({"smoothing_v": -1.0}, "non-negative"),

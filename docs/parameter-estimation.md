@@ -108,6 +108,11 @@ a constant-parameter fit on the same data provides the starting table.
   residual, independent of record length. A unit second difference of ln(parameter)
   therefore costs as much as \(s\) of RMS voltage error. Diagnostics use the data
   residuals only.
+- **Runaway values.** Curvature does not penalize a steady slope, so a table can still
+  climb to its bound where data are thin, typically near empty. `smoothing_order=1`
+  penalizes differences between neighbouring breakpoints instead, which holds such
+  points near their neighbours and flattens real variation if \(s\) is large. Check the
+  fitted tables: values at a bound are not measurements.
 - **Overfitting risk.** More parameters always fit the calibration data better. With a
   single RC branch and no hysteresis, R1/C1 tables can absorb unmodelled slow dynamics
   and lose predictive accuracy. Choose the parameterization and the smoothing on
@@ -133,6 +138,25 @@ scalars.
 - **Branch labels.** The two RC branches are interchangeable. If branch 1 ends up
   slower than branch 2, CellTwin notes it. In SOC tables, crossing time constants
   indicate that the branches are not separately identifiable.
+
+### Hysteresis can stand in for slow relaxation
+
+Pulse data often fit almost equally well with a large `M` and a fast second branch, or
+a small `M` and a slow one. The two predict very differently under sustained current.
+A low-rate charge and discharge test limits `M` independently:
+
+```python
+ocv = pseudo_ocv_from_low_rate_test(time_s, current_a, voltage_v)
+bound = ocv.hysteresis_bound_v(current_a=0.25, resistance_ohm=pulse_resistance_ohm)
+cell.fit(pulses, parameters=[..., "M", "GAMMA"], bounds={"M": (1e-4, bound)})
+```
+
+Half the gap between the branches is hysteresis plus the overpotential of the test
+current. With a short-time resistance the overpotential is underestimated, so the
+bound errs high. A fit that ends on the bound says the pulse data wanted more
+hysteresis than the cell can have, which points at something missing from the model.
+Two-branch fits can have several minima; try a start with a slow second branch
+(`initial_guess`) and compare on data the fit did not use.
 
 ## Current-dependent resistance
 

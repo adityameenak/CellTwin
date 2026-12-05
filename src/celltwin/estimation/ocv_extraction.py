@@ -69,6 +69,56 @@ class PseudoOCVResult:
         """Charge minus discharge branch voltage [V]: hysteresis plus twice the overpotential."""
         return self.charge_voltage_v - self.discharge_voltage_v
 
+    def hysteresis_bound_v(
+        self,
+        current_a: float,
+        resistance_ohm: float = 0.0,
+        soc_range: tuple[float, float] = (0.2, 0.8),
+    ) -> float:
+        """Upper bound [V] on the hysteresis magnitude ``M`` implied by this test.
+
+        Half of :attr:`branch_gap_v` is hysteresis plus the overpotential of the test
+        current. Subtracting ``current_a * resistance_ohm`` removes an estimate of the
+        overpotential. A short-time resistance (for example from pulses) is smaller
+        than the one acting in a slow test, so the result then errs high, which is the
+        safe side for a bound. Pass it as ``bounds={"M": (lower, bound)}`` to a fit:
+        pulse data alone often cannot tell hysteresis from slow relaxation.
+
+        Parameters
+        ----------
+        current_a
+            Magnitude of the low-rate current [A].
+        resistance_ohm
+            Resistance used to estimate the overpotential; 0 keeps the whole half gap.
+        soc_range
+            The median over this SOC range is returned. The ends of the range are
+            avoided by default: there the gap mostly reflects the steep OCV.
+
+        Raises
+        ------
+        ValueError
+            If the test lacks a branch, an argument is invalid, or the overpotential
+            estimate accounts for the whole gap.
+        """
+        if self.method != "average":
+            raise ValueError("A hysteresis bound needs both branches (method='average').")
+        if not (np.isfinite(current_a) and current_a > 0):
+            raise ValueError("current_a must be positive and finite.")
+        if not (np.isfinite(resistance_ohm) and resistance_ohm >= 0):
+            raise ValueError("resistance_ohm must be non-negative and finite.")
+        low, high = soc_range
+        inside = (self.soc >= low) & (self.soc <= high)
+        if not 0.0 <= low < high <= 1.0 or not inside.any():
+            raise ValueError("soc_range must be an interval within [0, 1] holding grid points.")
+        half_gap = float(np.median(0.5 * self.branch_gap_v[inside]))
+        bound = half_gap - current_a * resistance_ohm
+        if bound <= 0:
+            raise ValueError(
+                f"current_a * resistance_ohm ({current_a * resistance_ohm:.4g} V) is not below "
+                f"the half gap ({half_gap:.4g} V); the test gives no positive bound."
+            )
+        return bound
+
     @property
     def charge_discharge_ratio(self) -> float:
         """Discharge capacity divided by charge capacity of the low-rate test."""

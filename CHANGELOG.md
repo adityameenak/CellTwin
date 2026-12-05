@@ -21,9 +21,16 @@ All notable changes are documented here. The format follows
   the growth, as did a model-free step ratio; capacity read about 3 % high, about half
   of it from the hysteresis correction at rests. Two ageing cells are not a validation.
 - `CapacityEstimator` settings `rest_hysteresis_v` and `hysteresis_uncertainty`.
+- `fit_thevenin_soc_dependent(smoothing_order=1)`: penalize differences between
+  neighbouring SOC breakpoints, so thinly measured breakpoints keep their neighbours'
+  value.
+- `PseudoOCVResult.hysteresis_bound_v`: an upper bound on the hysteresis magnitude from
+  a low-rate charge and discharge test.
 - `examples/samsung_50e_rehearsal.py` and its results page: one ageing cell's records
   ingested in order and scored against pass marks. The twin did not pass, also with a
   model calibrated at three temperatures, which tracked resistance better on average.
+  A revised model (resistances over SOC, bounded hysteresis) lets the corrections
+  improve cycling predictions late in life; the rehearsal still does not pass.
 
 ### Changed
 

@@ -28,6 +28,11 @@ SOC and initial hysteresis state are known inputs.
   :math:`s` is therefore an RMS voltage error: a unit second difference of
   ln(parameter) costs as much as :math:`s` of RMS residual, independent of record
   length. This discourages oscillation between breakpoints where the data are weak.
+  Curvature does not penalize a steady slope, so a table can still run away towards
+  the ends of the SOC range, where data are often thin. ``smoothing_order=1``
+  penalizes the differences :math:`\ln p_{j+1} - \ln p_j` instead: a breakpoint the
+  data do not inform then takes its neighbours' value, at the price of flattening real
+  variation. Neither penalty accounts for uneven breakpoint spacing.
   The default is 0 (no regularization). Choose :math:`s` on calibration or separate
   tuning data, never on the data used to report predictive accuracy.
 * **Initialization.** By default a constant-parameter fit on the same data provides
@@ -110,10 +115,12 @@ def _interpolation_weights(
     return index, weight
 
 
-def _second_difference_matrix(n: int) -> NDArray[np.float64]:
-    matrix = np.zeros((max(n - 2, 0), n))
-    for row in range(n - 2):
-        matrix[row, row : row + 3] = (1.0, -2.0, 1.0)
+def _difference_matrix(n: int, order: int) -> NDArray[np.float64]:
+    """Rows taking the ``order``-th (1 or 2) differences of ``n`` values."""
+    stencil = (-1.0, 1.0) if order == 1 else (1.0, -2.0, 1.0)
+    matrix = np.zeros((max(n - order, 0), n))
+    for row in range(n - order):
+        matrix[row, row : row + order + 1] = stencil
     return matrix
 
 
@@ -131,6 +138,7 @@ def fit_thevenin_soc_dependent(
     initial_guess: CircuitParameters | None = None,
     bounds: Mapping[str, tuple[float, float]] | None = None,
     smoothing_v: float = 0.0,
+    smoothing_order: int = 2,
     current_interpolation: CurrentInterpolation = "zoh",
     max_nfev: int | None = None,
     tolerance: float = 1e-8,
@@ -166,8 +174,11 @@ def fit_thevenin_soc_dependent(
         ``{symbol: (lower, upper)}`` applied to every breakpoint (or the scalar);
         defaults to :data:`~celltwin.estimation.DEFAULT_BOUNDS`.
     smoothing_v
-        RMS-voltage-equivalent weight [V] of the second-difference penalty on
-        ln(parameter) for each table, independent of record length (0 = none).
+        RMS-voltage-equivalent weight [V] of the difference penalty on ln(parameter)
+        for each table, independent of record length (0 = none).
+    smoothing_order
+        2 (default) penalizes curvature over the breakpoints; 1 penalizes the
+        differences between neighbouring breakpoints.
     current_interpolation
         ``"zoh"`` or ``"linear"``.
     max_nfev, tolerance
@@ -203,6 +214,8 @@ def fit_thevenin_soc_dependent(
         )
     if not np.isfinite(smoothing_v) or smoothing_v < 0:
         raise ParameterError("smoothing_v must be non-negative.")
+    if smoothing_order not in (1, 2):
+        raise ParameterError("smoothing_order must be 1 or 2.")
     if not np.isfinite(initial_soc) or not 0.0 <= initial_soc <= 1.0:
         raise ParameterError("initial_soc must lie in [0, 1].")
     if not np.isfinite(initial_hysteresis) or not -1.0 <= initial_hysteresis <= 1.0:
@@ -343,7 +356,7 @@ def fit_thevenin_soc_dependent(
     interval_index, interval_weight = _interpolation_weights(
         0.5 * (soc[:-1] + soc[1:]), breakpoints
     )
-    second_difference = _second_difference_matrix(n_breakpoints)
+    differences = _difference_matrix(n_breakpoints, smoothing_order)
     penalty_weight = smoothing_v * np.sqrt(n_data)  # makes smoothing_v an RMS-voltage scale
     measured = voltage[valid]
     fixed_state = (
@@ -425,10 +438,9 @@ def fit_thevenin_soc_dependent(
 
     def residuals(x: NDArray[np.float64]) -> NDArray[np.float64]:
         data = predict(*unpack(x))[valid] - measured
-        if smoothing_v > 0 and second_difference.size and table_symbols:
+        if smoothing_v > 0 and differences.size and table_symbols:
             penalty = [
-                penalty_weight
-                * (second_difference @ x[k * n_breakpoints : (k + 1) * n_breakpoints])
+                penalty_weight * (differences @ x[k * n_breakpoints : (k + 1) * n_breakpoints])
                 for k in range(len(table_symbols))
             ]
             return np.concatenate([data, *penalty])
@@ -450,7 +462,8 @@ def fit_thevenin_soc_dependent(
             f"Optimizer did not converge: {solution.message}", CellTwinWarning, stacklevel=2
         )
     if smoothing_v > 0:
-        notes.append(f"smoothness penalty {smoothing_v:g} V on second differences of ln(p)")
+        which = "first" if smoothing_order == 1 else "second"
+        notes.append(f"smoothness penalty {smoothing_v:g} V on {which} differences of ln(p)")
 
     final_tables, final_scalars = unpack(solution.x)
     fitted = SOCDependentParameters(

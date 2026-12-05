@@ -416,7 +416,7 @@ for that, see the experimental results above.
   with error bars still somewhat narrow. On a [Stanford M50T cell](docs/datasets/stanford_m50t.md),
   whose resistance did not grow, capacity read low or high depending on the model. A
   [rehearsal of a digital-twin test](docs/datasets/samsung_50e_rehearsal.md) on the
-  Samsung cell did not pass, with or without a temperature-dependent model.
+  Samsung cell did not pass, also after the model was revised.
 - Ageing forecasts are unreliable on the NASA cells.
 - The optional electrochemical models borrow another cell's parameter set and are worse
   than the equivalent-circuit model on the cell tested.

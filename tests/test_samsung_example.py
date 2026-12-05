@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from celltwin import SOCDependentParameters
 from celltwin.data import CyclingData
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -109,3 +110,20 @@ def test_rehearsal_places_each_set_at_its_fitted_temperature(example):
     )
     step = np.array([32, 32, 501, 501, 501, 501])
     assert rehearsal.fitted_temperature((data, step)) == pytest.approx(23.0)
+
+
+def test_rehearsal_rejects_pinned_tables_and_reads_pulse_ends(example):
+    rehearsal = pytest.importorskip("samsung_50e_rehearsal")
+    table = SOCDependentParameters(
+        [0.0, 1.0], [0.01, 0.01], [0.02, 0.02], [1000.0, 1000.0], capacity_ah=5.0
+    )
+    assert not rehearsal.pinned_at_limit(table)
+    for edge in rehearsal.DEFAULT_BOUNDS["R1"]:
+        assert rehearsal.pinned_at_limit(table.with_values(r1_ohm=np.array([edge, 0.02])))
+    # a 2 A discharge pulse at 50 % SOC that drops 40 mV by its end
+    time = np.arange(5.0)
+    current = np.array([0.0, 2.0, 2.0, 2.0, 0.0])
+    voltage = np.array([3.70, 3.68, 3.67, 3.66, 3.70])
+    data = CyclingData.from_arrays(time, current, voltage)
+    step = np.array([0, 5021, 5021, 5021, 0])
+    assert rehearsal.pulse_end_resistance((data, step)) == pytest.approx(0.020)

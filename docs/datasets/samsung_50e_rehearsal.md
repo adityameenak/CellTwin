@@ -2,8 +2,10 @@
 
 A dry run of a test that could show CellTwin works as a digital twin, on the
 [Samsung 50E cell](samsung_50e.md). **It does not pass**, and it still does not with a
-[temperature-dependent model](#follow-up-temperature-dependent-model). It is also not a
-proof either way: it is one cell, and that cell had already shaped choices in CellTwin.
+[temperature-dependent model](#follow-up-temperature-dependent-model) or a
+[revised model](#second-follow-up-revised-model), though each came closer on some marks.
+It is also not a proof either way: it is one cell, and that cell had already shaped
+choices in CellTwin.
 
 `python examples/samsung_50e_rehearsal.py` (about 15 minutes). The next five sections
 describe this first run, with a model calibrated at 23 °C only.
@@ -172,14 +174,92 @@ instantaneous resistance by 0.8 to 1.3, the lowest error always came at 0.8, the
 smallest value tried, including at the end of life, where the twin scales it up. The
 model already predicts too much voltage drop on these records, so adding growth measured
 relative to them moves further away. The correction scales only the
-instantaneous part, so it cannot fix an error elsewhere in the model; which part is
-wrong has not been established.
+instantaneous part, so it cannot fix an error elsewhere in the model. The next section
+traces this further.
+
+## Second follow-up: revised model
+
+`python examples/samsung_50e_rehearsal.py --revised` (about an hour and a half).
+
+### Why the corrections made cycling predictions worse
+
+Traced after the first follow-up, with trial fits that are not part of the script. The
+new-cell model already predicted too much voltage drop in cycling, which happens to
+resemble an aged cell, so adding the measured growth overshot. Two things contributed:
+
+- Only R0 varied with state of charge. The cell's own pulses on the new 45 °C check-up
+  show about 40 mΩ at the end of a 30 s pulse at 5 % charge and about 21 mΩ in
+  mid-range, and one R1 for all charge levels averaged the two.
+- The fitted hysteresis (21 mV at 45 °C) stood in for slow relaxation. Calibration data
+  barely distinguish the two, and the C/20 test allows less hysteresis than that.
+
+### Method
+
+These candidates came from looking at this cell's cycling records, **so those records
+are not independent evidence**. The rest was written into the script before the revised
+model entered any rehearsal (not committed beforehand):
+
+- Hysteresis bounded at each temperature by that check-up's C/20 test
+  ([`hysteresis_bound_v`](../parameter-estimation.md#hysteresis-can-stand-in-for-slow-relaxation)):
+  18.2, 14.5 and 11.3 mV at 10, 23 and 45 °C.
+- Candidates with one or two RC branches, R1 (and R2) over state of charge, and several
+  smoothness penalties.
+- One candidate for all temperatures, chosen on the first check-ups' 1C discharge down
+  to 10 % charge, which no fit uses.
+
+**The first version of the choice failed.** It picked a model with resistances pinned at
+their limits near empty, which a discharge stopping at 10 % cannot see. Before any
+rehearsal the rule was amended: such candidates are not eligible, and a penalty that
+holds neighbouring values together (`smoothing_order=1`) was added to the library and to
+the candidates. The amendment cost some accuracy on the selection data (21.7 against
+19.0 mV for the best excluded candidate).
+
+Chosen: **one RC branch, R0 and R1 over state of charge**, `smoothing_order=1` at 10 mV.
+Its calibration errors are 37.8, 29.8 and 21.6 mV (before: 37.1, 37.1 and 21.2). The
+hysteresis ends on its bound at all three temperatures: the pulse data still want more
+than the cell can have, so something is still missing from the model.
+
+### Pass marks
+
+Left of each arrow is the temperature model, right the revised model.
+
+| Pass mark | Library | Operating | Assembled |
+|---|---|---|---|
+| P1: capacity, mean / worst error | fail, 7.4 / 11.4 → 6.6 / 10.4 % | fail, 8.2 / 15.2 → 8.2 / 15.2 % | fail, 4.3 / 5.5 → 3.4 / 3.8 % |
+| P2: resistance growth, mean / worst error | fail, 3.6 / 7.5 → 3.1 / 4.5 % | fail, 3.6 / 6.7 → 2.9 / 5.6 % | fail, 0.9 / 5.9 → 1.0 / 4.7 % |
+| P3: updated model better, ageing records | 4 → **12 of 15, passes** | fail, 3 → 3 of 15 | 2 → **8 of 15, passes** |
+| P3: the same, check-ups | passes, 11 → 13 of 15 | passes, 14 → 13 of 15 | passes, 13 → 14 of 15 |
+| P4: capacity within its 90 % interval | fail, 0 → 0 of 15 | fail, 0 → 0 of 15 | **14 → 1 of 15, now fails** |
+| P4: voltage inside its 90 % band | 89 → 91 % | 86 → 90 % | 93 → 94 % |
+
+| Median RMSE of the new-cell model | Temperature model | Revised |
+|---|---|---|
+| Ageing records | 21.2 mV | 16.6 mV (better on 12 of 15) |
+| Check-ups | 272.3 mV | 241.1 mV (better on 15 of 15) |
+
+- **The twin's corrections now improve cycling predictions late in life**, for the
+  first time here. Over the last four ageing records the error is 15.2 mV (library) and
+  14.0 mV (assembled) against 17.9 mV without. Early in life there is little to correct
+  and the gains are near zero or slightly negative, so the median gain is only 0.7 mV
+  (library) and 0.05 mV (assembled). The assembled pass, 8 of 15, is barely a pass.
+- **Without capacity there is no gain**: the operating way, which has none, still fails.
+- **P2** is now within 5 % at every check-up in two ways, and still fails because the
+  model-free ratio has a slightly smaller mean error (0.9 against 1.0 % at best).
+- **Capacity bias fell by about one percentage point** with the smaller hysteresis, but
+  3.4 % remains, and the intervals narrowed (assembled: 0.11–0.22 to 0.05–0.10 Ah). The
+  earlier P4 capacity pass came from wide intervals around a biased value; it is gone.
+- **P4 voltage still passes hollowly**: 100 % of ageing samples are inside the band,
+  74 to 86 % of check-up samples.
+- The revised new-cell model is not better everywhere: on the last ageing record it is
+  worse than the temperature model (19.3 against 16.2 mV), whose excess drop happened to
+  suit an aged cell.
 
 ## Before a real test
 
-- Find why the model predicts too much drop in cycling at 46 °C, and why check-up
-  voltage is so poor.
-- Make capacity from the twin as good as remembering the last measurement.
+- Fix the capacity bias; remembering the last measured value is still far better.
+- Find what the model still lacks: hysteresis sits on its bound, and check-up voltage
+  is still off by about 240 mV on a new-cell basis.
+- Make the voltage bands depend on the kind of record.
 - Let `update` take estimator settings, and make the filter treat holes in a log as
   holes.
 - Tighten the pass marks (a minimum gain for P3; ageing records and check-ups apart for

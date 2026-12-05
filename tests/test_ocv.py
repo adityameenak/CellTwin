@@ -1,8 +1,9 @@
 import numpy as np
 import pytest
 
+from celltwin.estimation import pseudo_ocv_from_low_rate_test
 from celltwin.exceptions import CellTwinWarning, ParameterError
-from celltwin.models import OCVCurve
+from celltwin.models import OCVCurve, TheveninModel, TheveninParameters
 
 
 def test_linear_interpolation_and_derivative(linear_ocv):
@@ -68,3 +69,43 @@ def test_csv_round_trip(tmp_path, reference_ocv):
     reference_ocv.to_frame().to_csv(path, index=False)
     loaded = OCVCurve.from_csv(path)
     np.testing.assert_allclose(loaded.voltage_v, reference_ocv.voltage_v)
+
+
+def test_hysteresis_bound_from_a_low_rate_test(reference_ocv):
+    # C/20 discharge from full, then charge, on a model with known hysteresis
+    capacity, current_a, m, resistance = 5.0, 0.25, 0.012, 0.030
+    parameters = TheveninParameters(
+        r0_ohm=0.010,
+        r1_ohm=0.020,
+        c1_farad=2000.0,
+        capacity_ah=capacity,
+        hysteresis_v=m,
+        hysteresis_rate=50.0,
+    )
+    seconds = 0.995 * capacity * 3600.0 / current_a
+    time = np.arange(0.0, 2.0 * seconds, 60.0)
+    current = np.where(time < seconds, current_a, -current_a)
+    voltage = (
+        TheveninModel(parameters, reference_ocv)
+        .simulate(time, current, 0.9975, on_limit="ignore", initial_hysteresis=1.0)
+        .terminal_voltage_v
+    )
+    result = pseudo_ocv_from_low_rate_test(time, current, voltage)
+
+    exact = result.hysteresis_bound_v(current_a, resistance)
+    # branches are placed on SOC by their own throughput, so allow some slack
+    assert exact == pytest.approx(m, abs=1e-3)
+    # an underestimated resistance leaves overpotential in the bound: it errs high
+    short_time = result.hysteresis_bound_v(current_a, 0.010)
+    assert short_time - exact == pytest.approx(current_a * 0.020)
+    assert result.hysteresis_bound_v(current_a) > short_time
+
+    with pytest.raises(ValueError, match="no positive bound"):
+        result.hysteresis_bound_v(current_a, 1.0)
+    with pytest.raises(ValueError, match="current_a"):
+        result.hysteresis_bound_v(0.0)
+    with pytest.raises(ValueError, match="soc_range"):
+        result.hysteresis_bound_v(current_a, soc_range=(0.8, 0.2))
+    one_branch = pseudo_ocv_from_low_rate_test(time, current, voltage, method="discharge")
+    with pytest.raises(ValueError, match="both branches"):
+        one_branch.hysteresis_bound_v(current_a)

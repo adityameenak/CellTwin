@@ -65,17 +65,47 @@ and the likely cause was temperature: the cell ages at 45 degC and the model kne
 This is a second look at results already seen, on the same cell. It can show whether
 the diagnosed cause was the cause; it cannot show that the twin works.
 
+Second follow-up: revised model (``--revised``)
+-----------------------------------------------
+With the temperature model, the new-cell model still predicted too much voltage drop in
+cycling. Looking at those cycling records suggested two causes: only R0 varied with
+state of charge, and the fitted hysteresis stood in for slow relaxation. **The
+candidates below come from that look, so these records are not independent of them.**
+Written before the revised model was run through the rehearsal:
+
+* As ``--temperature``, but at each temperature the hysteresis magnitude is bounded by
+  that check-up's C/20 test (``hysteresis_bound_v``, with the end-of-pulse resistance
+  at 20 to 80 % state of charge).
+* Candidates: one RC branch with R0 and R1 over SOC; two branches with R0 and R1 over
+  SOC; two with R0, R1 and R2 over SOC. Each with ``smoothing_v`` of 0, 1, 3 and 10 mV,
+  and two-branch fits started both from the default and from a slow second branch.
+* One candidate is chosen for all three temperatures: the lowest error, combined over
+  them, on the 1C discharge of the first check-ups down to 10 % SOC. No fit uses that
+  discharge, and nothing after the first check-ups enters the choice.
+* Filter noise from the chosen 23 degC model, found as before. Ways of running, pass
+  marks and rivals unchanged.
+
+**Amendment, made after seeing the values fitted to the first check-ups and before the
+revised model entered any rehearsal.** The choice above picked tables with resistances
+pinned at their limits at low state of charge, which a discharge stopping at 10 % cannot
+see. Candidates now also include a penalty on differences between neighbouring
+breakpoints (``smoothing_order=1``, added to the library for this) at 1, 3 and 10 mV,
+and a candidate with any tabulated resistance at a limit, at any temperature, is not
+eligible.
+
 Needs the files of ``docs/datasets/samsung_50e.md``. Run from the repository root
 (tens of minutes)::
 
     python examples/samsung_50e_rehearsal.py
     python examples/samsung_50e_rehearsal.py --temperature
     python examples/samsung_50e_rehearsal.py --consistency
+    python examples/samsung_50e_rehearsal.py --revised
 """
 
 from __future__ import annotations
 
 import argparse
+import itertools
 import sys
 import warnings
 from collections.abc import Sequence
@@ -97,6 +127,7 @@ from celltwin import (
 from celltwin.core.history import CellHistory
 from celltwin.core.twin import RESISTANCE_STD_FLOOR
 from celltwin.data import CyclingData
+from celltwin.estimation import DEFAULT_BOUNDS, pseudo_ocv_from_low_rate_test
 from celltwin.estimation.prediction import predict_ahead
 from celltwin.exceptions import CellTwinWarning
 
@@ -183,6 +214,190 @@ def fitted_temperature(record: tuple[CyclingData, np.ndarray]) -> float:
     keep[:after] = False
     assert data.temperature_c is not None
     return float(np.median(data.temperature_c[keep]))
+
+
+STRUCTURES = {
+    "1rc": (["R0", "R1", "C1", "M", "GAMMA", "I0"], ["R0", "R1"]),
+    "2rc": (["R0", "R1", "C1", "R2", "C2", "M", "GAMMA", "I0"], ["R0", "R1"]),
+    "2rc-all": (["R0", "R1", "C1", "R2", "C2", "M", "GAMMA", "I0"], ["R0", "R1", "R2"]),
+}
+# (smoothing_order, smoothing_v)
+SMOOTHING = ((2, 0.0), (2, 0.001), (2, 0.003), (2, 0.01), (1, 0.001), (1, 0.003), (1, 0.01))
+SLOW_START = {"R0": 0.006, "R1": 0.012, "C1": 3000.0, "R2": 0.025, "C2": 130000.0}
+SLOW_START |= {"GAMMA": 50.0, "I0": 4.0}
+VALIDATION_SOC_MIN = 0.1
+
+
+def pulse_end_resistance(record: tuple[CyclingData, np.ndarray]) -> float:
+    """Median voltage change over current at the end of the pulses at 20-80 % SOC [Ohm]."""
+    data, step = record
+    i, v = data.current_a, data.voltage_v
+    cuts = np.concatenate(([0], np.flatnonzero(np.diff(step)) + 1, [len(step)]))
+    values = []
+    for a, b in itertools.pairwise(cuts):
+        if not 2000 <= step[a] < 8100 or abs(np.median(i[a:b])) < 0.5:
+            continue
+        onset = a + int(np.argmax(np.abs(i[a:b]) > 0.05))
+        values.append((v[onset - 1] - v[b - 1]) / np.median(i[onset:b]))
+    return float(np.median(values))
+
+
+@dataclass
+class FirstCheckup:
+    """What the revised calibration takes from one first check-up."""
+
+    fitting: CyclingData  # the pulse part, as in ``ageing.calibrate``
+    validation: CyclingData  # the 1C discharge, which no fit uses
+    capacity_ah: float
+    temperature_c: float
+    hysteresis_bound_v: float
+
+
+def first_checkup(record: tuple[CyclingData, np.ndarray]) -> tuple[FirstCheckup, Any]:
+    """Split one first check-up; also return its own pseudo-OCV curve."""
+    data, step = record
+    low_rate = np.isin(step, (ageing.CHARGE_STEP, ageing.DISCHARGE_STEP))
+    ocv = pseudo_ocv_from_low_rate_test(
+        data.time_s[low_rate],
+        data.current_a[low_rate],
+        data.voltage_v[low_rate],
+        method="average",
+    )
+    current_a = np.abs(data.current_a[low_rate])
+    bound = ocv.hysteresis_bound_v(
+        float(np.median(current_a[current_a > 0.05])), pulse_end_resistance(record)
+    )
+    after = int(np.flatnonzero(step == ageing.DISCHARGE_STEP)[-1]) + 1
+    start = after + int(np.argmax(data.current_a[after:] < -0.05))
+    keep = ageing.thin(data)
+    fitting = keep & (np.arange(len(data)) >= start)
+    discharge = np.flatnonzero(step == ageing.CAPACITY_STEP)
+    validation = np.zeros(len(data), dtype=bool)
+    validation[discharge[0] - 1 : discharge[-1] + 1] = True
+    return (
+        FirstCheckup(
+            CyclingData(data.frame[fitting].reset_index(drop=True)),
+            CyclingData(data.frame[validation & keep].reset_index(drop=True)),
+            ocv.discharge_capacity_ah,
+            fitted_temperature(record),
+            bound,
+        ),
+        ocv.curve,
+    )
+
+
+def validation_rmse(cell: DigitalTwin, checkup: FirstCheckup) -> float:
+    """Time-weighted voltage error [V] on the unfitted 1C discharge."""
+    data = checkup.validation
+    sim = cell.evaluate(
+        data, initial_soc=1.0, initial_hysteresis=1.0, on_limit="ignore"
+    ).simulation
+    dt = np.diff(sim.time_s, append=sim.time_s[-1]) * (sim.soc >= VALIDATION_SOC_MIN)
+    error = data.voltage_v - sim.terminal_voltage_v
+    return float(np.sqrt(np.average(error**2, weights=dt)))
+
+
+def pinned_at_limit(parameters: Any) -> bool:
+    """True if a tabulated resistance sits at one of its fitting limits."""
+    for symbol, values in (
+        ("R0", parameters.r0_ohm),
+        ("R1", parameters.r1_ohm),
+        ("R2", parameters.r2_ohm),
+    ):
+        if values is None:
+            continue
+        low, high = DEFAULT_BOUNDS[symbol]
+        if np.any(np.asarray(values) <= 1.01 * low) or np.any(np.asarray(values) >= 0.99 * high):
+            return True
+    return False
+
+
+def revised_candidates(
+    checkup: FirstCheckup, curve: Any
+) -> dict[tuple[str, str, int, float], tuple[Any, float, float]]:
+    """``{(structure, start, order, smoothing): (parameters, fit RMSE, validation RMSE)}``."""
+    cell = DigitalTwin(nominal_capacity_ah=checkup.capacity_ah)
+    cell.set_ocv_curve(curve)
+    bound = checkup.hysteresis_bound_v
+    limits = {"M": (1e-4, bound)}
+    options: dict[str, Any] = {"initial_soc": 0.0, "initial_hysteresis": -1.0}
+    out = {}
+    for name, (structure, tables) in STRUCTURES.items():
+        for start in ("default",) if name == "1rc" else ("default", "slow"):
+            guess = SLOW_START | {"M": 0.5 * bound} if start == "slow" else None
+            cell.parameters = None
+            constant = cell.fit(
+                checkup.fitting,
+                parameters=structure,
+                bounds=limits,
+                initial_guess=guess,
+                **options,
+            ).parameters
+            for order, smoothing in SMOOTHING:
+                cell.set_parameters(parameters=constant)
+                fit = cell.fit(
+                    checkup.fitting,
+                    model="thevenin_soc",
+                    soc_breakpoints=ageing.SOC_BREAKPOINTS,
+                    parameters=tables,
+                    smoothing_v=smoothing,
+                    smoothing_order=order,
+                    **options,
+                )
+                out[name, start, order, smoothing] = (
+                    cell.parameters,
+                    float(fit.metrics.rmse_v),
+                    validation_rmse(cell, checkup),
+                )
+    return out
+
+
+def revised_model(root: Path, output: Path | None = None) -> tuple[DigitalTwin, EKFNoise]:
+    """Three-temperature model, revised as in the module docstring."""
+    loaded = {t: first_checkup(ageing.load(root, name)[0]) for t, name in FIRST_AT.items()}
+    curve = loaded[REFERENCE_C][1]
+    candidates = {}
+    for nominal, (checkup, _) in loaded.items():
+        candidates[nominal] = revised_candidates(checkup, curve)
+        print(
+            f"  {nominal} degC: M bounded at {1e3 * checkup.hysteresis_bound_v:.1f} mV; "
+            f"{len(candidates[nominal])} candidates fitted",
+            flush=True,
+        )
+    rows = []
+    for key in candidates[REFERENCE_C]:
+        names = ("structure", "start", "smoothing_order", "smoothing_v")
+        row: dict[str, Any] = dict(zip(names, key, strict=True))
+        row["eligible"] = not any(pinned_at_limit(found[key][0]) for found in candidates.values())
+        for nominal, found in candidates.items():
+            _, fit_rmse, held_out = found[key]
+            row[f"fit_{nominal}_mv"] = 1e3 * fit_rmse
+            row[f"discharge_{nominal}_mv"] = 1e3 * held_out
+        row["combined_mv"] = float(
+            np.sqrt(np.mean([row[f"discharge_{t}_mv"] ** 2 for t in candidates]))
+        )
+        rows.append(row)
+    table = pd.DataFrame(rows)
+    print(table.sort_values("combined_mv").to_string(index=False, float_format="%.3f"))
+    if output is not None:
+        table.to_csv(output / "candidates.csv", index=False)
+    best = table.loc[table.combined_mv.where(table.eligible).idxmin()]
+    key = (best.structure, best.start, int(best.smoothing_order), float(best.smoothing_v))
+    print(f"chosen: {key}")
+    temperatures = [loaded[t][0].temperature_c for t in candidates]
+    model = TemperatureDependentParameters(
+        temperatures, [candidates[t][key][0] for t in candidates]
+    )
+    reference = loaded[REFERENCE_C][0]
+    cell = DigitalTwin(nominal_capacity_ah=reference.capacity_ah, name=f"{ageing.CELL} new")
+    cell.set_ocv_curve(curve)
+    cell.set_parameters(parameters=candidates[REFERENCE_C][key][0])
+    evaluation = cell.evaluate(
+        reference.fitting, initial_soc=0.0, initial_hysteresis=-1.0, on_limit="ignore"
+    )
+    noise = EKFNoise.from_residuals([(evaluation.simulation.time_s, evaluation.residuals_v)])
+    cell.set_parameters(parameters=model)
+    return cell, noise
 
 
 def temperature_model(
@@ -464,9 +679,11 @@ def main() -> None:
         action="store_true",
         help="follow-up: only compare resistance factors across temperatures",
     )
+    parser.add_argument("--revised", action="store_true", help="second follow-up: revised model")
     args = parser.parse_args()
     if args.output_dir is None:
         suffix = "_temperature" if args.temperature or args.consistency else ""
+        suffix = "_revised" if args.revised else suffix
         args.output_dir = ageing.REPOSITORY / f"examples/output/samsung_50e_rehearsal{suffix}"
     args.output_dir.mkdir(parents=True, exist_ok=True)
     warnings.simplefilter("ignore", CellTwinWarning)
@@ -478,7 +695,9 @@ def main() -> None:
 
     life = records(args.data_dir)
     first = life[0]
-    if args.temperature:
+    if args.revised:
+        cell, noise = revised_model(args.data_dir, args.output_dir)
+    elif args.temperature:
         cell, noise, _ = temperature_model(args.data_dir)
     else:
         cell, noise, _, _ = ageing.calibrate((first.data, first.step))

@@ -234,6 +234,9 @@ changed R0 alone is not evidence of ageing.
   rehearsal cell these made the factor far more consistent, though not exactly so, and
   the rehearsal still did not pass. They are also much slower in the filter, and
   `recalibrate` does not support them.
+- Corrections help only if the new-cell model is right for the load. On the rehearsal
+  cell, a model with too much voltage drop in cycling made them worse; fixing that let
+  them help late in life.
 - Prediction bands are not calibrated, above all in the cold.
 - The reported capacity and resistance uncertainties are too small.
 - Logging gaps are integrated across by the filter.
