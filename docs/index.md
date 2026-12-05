@@ -5,7 +5,7 @@ models from experimental cycling data. Its scope runs from data ingestion and
 validation, through equivalent-circuit simulation and parameter estimation with
 identifiability diagnostics, to prediction on independent data.
 
-!!! note "Status: v0.2.0 (alpha)"
+!!! note "Status: v0.3.0 (alpha)"
     CellTwin's model changes with new observations: an extended Kalman filter updates its
     states sample by sample, capacity and resistance are estimated and kept in a history,
     and parameters can be recalibrated on request ([digital-twin layer](digital-twin.md)).

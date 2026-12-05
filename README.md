@@ -7,11 +7,11 @@ data through to a calibrated, validated predictive model: data ingestion and
 validation, equivalent-circuit simulation, parameter estimation with identifiability
 diagnostics, and prediction on independent data.
 
-> **Status: v0.2.0 (alpha).** The model changes with new observations: an extended
+> **Status: v0.3.0 (alpha).** The model changes with new observations: an extended
 > Kalman filter updates its states, capacity and resistance are
-> [tracked](docs/parameter-tracking.md) and kept in a history, and parameters can be
-> [recalibrated on request](docs/digital-twin.md), with predictions that carry
-> uncertainty. Separate [thermal](docs/thermal.md) and [ageing](docs/ageing.md) models
+> [tracked](https://github.com/adityameenak/CellTwin/blob/main/docs/parameter-tracking.md) and kept in a history, and parameters can be
+> [recalibrated on request](https://github.com/adityameenak/CellTwin/blob/main/docs/digital-twin.md), with predictions that carry
+> uncertainty. Separate [thermal](https://github.com/adityameenak/CellTwin/blob/main/docs/thermal.md) and [ageing](https://github.com/adityameenak/CellTwin/blob/main/docs/ageing.md) models
 > are available but not part of the twin; ageing forecasts are not yet reliable, and
 > following an ageing cell has not been validated.
 
@@ -32,12 +32,18 @@ CellTwin makes each step explicit and checked. It never fills, interpolates or d
 measurements behind your back. It reports when parameters are not identifiable, and
 it separates calibration data from validation data. It complements physics-based
 frameworks such as [PyBaMM](https://pybamm.org) rather than replacing them: two of its
-models can be run [optionally](docs/electrochemical.md).
+models can be run [optionally](https://github.com/adityameenak/CellTwin/blob/main/docs/electrochemical.md).
 
 ## Installation
 
-CellTwin requires Python 3.11 or newer. It is not yet published on PyPI; install from
-a clone of the repository:
+CellTwin requires Python 3.11 or newer:
+
+```bash
+pip install celltwin
+```
+
+The examples, the synthetic datasets used in the quick start below and the tests are in
+the repository. To run them, install from a clone instead:
 
 ```bash
 git clone https://github.com/adityameenak/CellTwin.git CellTwin
@@ -47,8 +53,8 @@ pip install -e ".[dev]"
 ```
 
 Runtime dependencies: NumPy, SciPy, pandas and Matplotlib. The optional
-[electrochemical models](docs/electrochemical.md) also need PyBaMM
-(`pip install -e ".[dev,pybamm]"`).
+[electrochemical models](https://github.com/adityameenak/CellTwin/blob/main/docs/electrochemical.md) also need PyBaMM
+(`pip install "celltwin[pybamm]"`, or `pip install -e ".[dev,pybamm]"` in a clone).
 
 ## SDK workflow and model reuse
 
@@ -65,7 +71,7 @@ Snapshots preserve all supported model parameter types, OCV and operating settin
 Model snapshots exclude raw data, fit/result history and live EKF state. Separate
 `ExtendedKalmanFilter.save_checkpoint()` / `load_checkpoint()` methods persist a live
 filter, including full covariance and previous inputs, for resuming with `step()`. See
-[the persistence guide](docs/persistence.md). Thermal, ageing and electrochemical
+[the persistence guide](https://github.com/adityameenak/CellTwin/blob/main/docs/persistence.md). Thermal, ageing and electrochemical
 settings have their own `save` and `load`. CellTwin remains alpha, with no stable
 1.x API promise. The package includes typing metadata and automated type checks.
 
@@ -118,7 +124,7 @@ print(data.validation.summary())
 ```
 
 The complete workflow, including cycle statistics and an identifiability failure case,
-is in [`examples/end_to_end_synthetic.py`](examples/end_to_end_synthetic.py):
+is in [`examples/end_to_end_synthetic.py`](https://github.com/adityameenak/CellTwin/blob/main/examples/end_to_end_synthetic.py):
 
 ```bash
 python examples/end_to_end_synthetic.py
@@ -200,25 +206,25 @@ that parameter tracking estimates. There are one or two RC time constants, optio
 one-state hysteresis, and Coulombic efficiency of 1 in the SOC equation. The calibration record is assumed to
 start from a relaxed state ($V_p = 0$).
 
-Further detail: [`docs/theory.md`](docs/theory.md),
-[`docs/parameter-estimation.md`](docs/parameter-estimation.md).
+Further detail: [`docs/theory.md`](https://github.com/adityameenak/CellTwin/blob/main/docs/theory.md),
+[`docs/parameter-estimation.md`](https://github.com/adityameenak/CellTwin/blob/main/docs/parameter-estimation.md).
 
-## Supported functionality (v0.2.0)
+## Supported functionality (v0.3.0)
 
 | Area | Capabilities |
 |---|---|
 | Data | CSV/DataFrame import, configurable column mapping, unit conversion (time, current, voltage, capacity, temperature, absolute timestamps), sign-convention conversion, validation report (missing values, duplicates, non-monotonic time, gaps, implausible ranges), standardized `CyclingData` representation |
-| Dataset adapters | LG 18650HG2 / McMaster format (`.mat`): C/20, HPPC and drive-cycle tests as `CyclingData`, with documented handling of repeated timestamps ([docs](docs/datasets/lg_hg2.md)). NASA PCoE Li-ion Battery Data Set (`.mat`): charge/discharge operations as `CyclingData`, capacity and EIS (Re, Rct) summaries. Raw data are downloaded by the user, never redistributed ([docs](docs/datasets/nasa.md)). Stanford INR21700-M50T ageing dataset (`.xlsx`, not in v0.2.0): capacity and pulse tests as `CyclingData` ([docs](docs/datasets/stanford_m50t.md)) |
+| Dataset adapters | LG 18650HG2 / McMaster format (`.mat`): C/20, HPPC and drive-cycle tests as `CyclingData`, with documented handling of repeated timestamps ([docs](https://github.com/adityameenak/CellTwin/blob/main/docs/datasets/lg_hg2.md)). NASA PCoE Li-ion Battery Data Set (`.mat`): charge/discharge operations as `CyclingData`, capacity and EIS (Re, Rct) summaries. Raw data are downloaded by the user, never redistributed ([docs](https://github.com/adityameenak/CellTwin/blob/main/docs/datasets/nasa.md)). Stanford INR21700-M50T ageing dataset (`.xlsx`): capacity and pulse tests as `CyclingData` ([docs](https://github.com/adityameenak/CellTwin/blob/main/docs/datasets/stanford_m50t.md)) |
 | Preprocessing | Charge/discharge/rest identification, step labelling, Coulomb counting (trapezoid / zero-order hold), charge and discharge throughput, capacity to a voltage cut-off, per-cycle capacity, energy, Coulombic and energy efficiency |
 | Models | Thevenin ECM with one or two RC branches, optional one-state hysteresis an optional Butler-Volmer charge-transfer overpotential (current-dependent resistance) and an optional concentration (diffusion) overpotential; constant, SOC-dependent (look-up table) or temperature-dependent (piecewise-Arrhenius, scheduled on measured cell temperature) parameters; user-supplied OCV-SOC curve (PCHIP or linear), exact solver for irregular sampling, voltage/SOC operating limits with warn/stop/raise behaviour |
 | Estimation | Pseudo-OCV extraction from low-rate (C/20) discharge/charge tests. R0, R1, C1, R2, C2, hysteresis magnitude and rate, exchange current I0, limiting current and diffusion time constant, and initial SOC by bounded least squares; SOC-dependent tables with optional smoothness penalty; Arrhenius analysis and a global Arrhenius fit across temperatures; standard errors, correlations, identifiability warnings; RMSE, MAE, max error, bias |
 | State estimation | Extended Kalman filter for SOC and all model states (RC voltages, hysteresis, diffusion), optionally the current-sensor offset, with every model type; same exact discretization as the simulator; Joseph-form update; batch (`run`) and sample-by-sample (`step`) use; missing voltages skipped, never filled; noise model with a correlation time for autocorrelated model error, identified from open-loop residuals (`EKFNoise.from_residuals`) |
-| Parameter tracking | Online total capacity and fast-resistance factor, applied to the running filter; a persistent history with state-of-health ratios against a baseline ([docs](docs/parameter-tracking.md)) |
-| Digital twin | Sequential ingestion of records, recalibration adopted only if it predicts a held-out record better, rollback, prediction with uncertainty ([docs](docs/digital-twin.md)) |
-| Thermal | Lumped energy balance, fitting and coupled electrothermal simulation ([docs](docs/thermal.md)) |
-| Ageing | Semi-empirical calendar and cycle laws, fitting and bootstrap forecasts; forecasts are not reliable ([docs](docs/ageing.md)) |
-| Electrochemical (optional) | PyBaMM SPM and SPMe adapted to a cell, with fitting ([docs](docs/electrochemical.md)) |
-| Persistence | Versioned JSON for models, EKF checkpoints, cell history, thermal, ageing and electrochemical settings ([docs](docs/persistence.md)) |
+| Parameter tracking | Online total capacity and fast-resistance factor, applied to the running filter; a persistent history with state-of-health ratios against a baseline ([docs](https://github.com/adityameenak/CellTwin/blob/main/docs/parameter-tracking.md)) |
+| Digital twin | Sequential ingestion of records, recalibration adopted only if it predicts a held-out record better, rollback, prediction with uncertainty ([docs](https://github.com/adityameenak/CellTwin/blob/main/docs/digital-twin.md)) |
+| Thermal | Lumped energy balance, fitting and coupled electrothermal simulation ([docs](https://github.com/adityameenak/CellTwin/blob/main/docs/thermal.md)) |
+| Ageing | Semi-empirical calendar and cycle laws, fitting and bootstrap forecasts; forecasts are not reliable ([docs](https://github.com/adityameenak/CellTwin/blob/main/docs/ageing.md)) |
+| Electrochemical (optional) | PyBaMM SPM and SPMe adapted to a cell, with fitting ([docs](https://github.com/adityameenak/CellTwin/blob/main/docs/electrochemical.md)) |
+| Persistence | Versioned JSON for models, EKF checkpoints, cell history, thermal, ageing and electrochemical settings ([docs](https://github.com/adityameenak/CellTwin/blob/main/docs/persistence.md)) |
 | Validation | Separate evaluation datasets with automatic detection of calibration-data reuse and temperature mismatch |
 | Visualization | Voltage/current/temperature vs time, SOC, model states, measured vs simulated voltage with residuals, residual histograms, capacity vs cycle, OCV vs SOC |
 | Synthetic data | Reproducible, clearly labelled HPPC-style, dynamic and constant-current datasets from known parameters |
@@ -230,11 +236,11 @@ All figures below come from **synthetic data** generated by the same model struc
 
 | Calibration fit (HPPC-style pulses) | Prediction on independent dynamic profile |
 |---|---|
-| ![Calibration fit](docs/images/calibration_fit.png) | ![Validation prediction](docs/images/validation_prediction.png) |
+| ![Calibration fit](https://raw.githubusercontent.com/adityameenak/CellTwin/main/docs/images/calibration_fit.png) | ![Validation prediction](https://raw.githubusercontent.com/adityameenak/CellTwin/main/docs/images/validation_prediction.png) |
 
 | Fitted model states | OCV-SOC curve |
 |---|---|
-| ![Model states](docs/images/calibration_states.png) | ![OCV curve](docs/images/ocv_curve.png) |
+| ![Model states](https://raw.githubusercontent.com/adityameenak/CellTwin/main/docs/images/calibration_states.png) | ![OCV curve](https://raw.githubusercontent.com/adityameenak/CellTwin/main/docs/images/ocv_curve.png) |
 
 ## Scientific validation
 
@@ -257,7 +263,7 @@ The automated test suite checks:
 ### Equivalent-circuit model on experimental data: LG 18650HG2, 25 °C
 
 The 1RC model was calibrated and validated on the
-[LG 18650HG2 dataset](docs/datasets/lg_hg2.md) (Kollmeyer, Naguib and Skells, McMaster
+[LG 18650HG2 dataset](https://github.com/adityameenak/CellTwin/blob/main/docs/datasets/lg_hg2.md) (Kollmeyer, Naguib and Skells, McMaster
 University, CC BY 4.0):
 
 - **OCV**: pseudo-OCV from the C/20 discharge/charge test.
@@ -294,12 +300,12 @@ Errors remain largest below 20 % SOC and still follow the high-current segments 
 US06. These are quantified starting points for model improvements, not performance
 claims beyond this cell and temperature.
 
-![LG HG2 validation RMSE](docs/images/lg_hg2_validation_rmse.png)
+![LG HG2 validation RMSE](https://raw.githubusercontent.com/adityameenak/CellTwin/main/docs/images/lg_hg2_validation_rmse.png)
 
 ### Temperature dependence: LG 18650HG2 from −20 to 40 °C
 
 The 25 °C structure was calibrated at all six temperatures and compared on drive
-cycles not used for calibration ([details](docs/datasets/lg_hg2.md)):
+cycles not used for calibration ([details](https://github.com/adityameenak/CellTwin/blob/main/docs/datasets/lg_hg2.md)):
 
 | Median RMSE [mV] | −20 °C | −10 °C | 0 °C | 10 °C | 25 °C | 40 °C |
 |---|---|---|---|---|---|---|
@@ -332,7 +338,7 @@ cycles not used for calibration ([details](docs/datasets/lg_hg2.md)):
 An extended Kalman filter runs each temperature's calibrated model on held-out drive
 cycles. The noise model was fixed from 25 °C tuning-cycle residuals (28.3 mV, 362 s
 correlation time). SOC is compared with Coulomb counting from a full charge
-([details](docs/state-estimation.md)).
+([details](https://github.com/adityameenak/CellTwin/blob/main/docs/state-estimation.md)).
 
 | Median SOC error [%] | −20 °C | −10 °C | 0 °C | 10 °C | 25 °C | 40 °C |
 |---|---|---|---|---|---|---|
@@ -352,12 +358,12 @@ correlation time). SOC is compared with Coulomb counting from a full charge
   (relative to a control run), and the remaining SOC error is the model's own.
   The offset state costs some accuracy when there is no offset (25 °C: 0.73 → 0.96 %).
 
-![EKF on LG HG2](docs/images/lg_hg2_state_estimation.png)
+![EKF on LG HG2](https://raw.githubusercontent.com/adityameenak/CellTwin/main/docs/images/lg_hg2_state_estimation.png)
 
 ### Data pipeline on experimental data: NASA PCoE Battery Data Set
 
 The data pipeline has been checked against real cycling data from the
-[NASA PCoE Battery Data Set](docs/datasets/nasa.md) (Saha and Goebel, 2007). NASA's
+[NASA PCoE Battery Data Set](https://github.com/adityameenak/CellTwin/blob/main/docs/datasets/nasa.md) (Saha and Goebel, 2007). NASA's
 reported discharge `Capacity` turns out to be the integral of measured current to the
 first loaded sample below 2.7 V. Integrating the imported, sign-converted current
 reproduces it with median relative difference ≤ 1e-6 for every battery except the
@@ -366,7 +372,7 @@ validates import, sign conversion and Coulomb counting on experimental data. It 
 **not** validate the equivalent-circuit model: the dataset contains no OCV tests and is
 sampled every 9–19 s, too coarse to resolve RC dynamics.
 
-![NASA capacity fade](docs/images/nasa_capacity_fade.png)
+![NASA capacity fade](https://raw.githubusercontent.com/adityameenak/CellTwin/main/docs/images/nasa_capacity_fade.png)
 
 *Capacity fade of NASA batteries 5, 6, 7 and 18 at 24 °C. Data: B. Saha and K. Goebel
 (2007), "Battery Data Set", NASA Prognostics Data Repository, NASA Ames Research Center.*
@@ -374,17 +380,17 @@ sampled every 9–19 s, too coarse to resolve RC dynamics.
 ### Thermal and ageing models
 
 - **Temperature (LG HG2, -20 to 40 degC):** from the current alone, the coupled
-  [thermal model](docs/thermal.md) has a median RMSE of 0.12-0.43 K on test cycles,
+  [thermal model](https://github.com/adityameenak/CellTwin/blob/main/docs/thermal.md) has a median RMSE of 0.12-0.43 K on test cycles,
   against 0.42-1.89 K for assuming the cell stays at ambient. Temperature rises there
   are only 1-4 K, and the fitted values describe that fixture, not the cell material.
-- **Ageing (NASA batteries 5, 6, 7, 18):** the [ageing model](docs/ageing.md) forecasts
+- **Ageing (NASA batteries 5, 6, 7, 18):** the [ageing model](https://github.com/adityameenak/CellTwin/blob/main/docs/ageing.md) forecasts
   capacity poorly. The fitted power law beats a straight line in 2 of 8 forecasts and
   is worse than assuming no further fade in 3. Do not rely on these forecasts.
 
 ### Electrochemical models (optional, PyBaMM)
 
 On the LG HG2 at 25 degC, using a parameter set for a different cell,
-[the single-particle models](docs/electrochemical.md) are worse than the
+[the single-particle models](https://github.com/adityameenak/CellTwin/blob/main/docs/electrochemical.md) are worse than the
 equivalent-circuit model. The SPM matches it on one of seven drive cycles and is 1.5 to
 3.6 times worse on the others. The SPMe, despite the lower calibration error, runs out
 of electrolyte early on six of them.
@@ -410,12 +416,12 @@ for that, see the experimental results above.
 - Dataset adapters: generic CSV, NASA PCoE, McMaster (LG 18650HG2) and Stanford
   M50T only.
 - Online capacity and resistance estimation have been checked on two ageing cells only,
-  which does not validate them. On a [Samsung 50E cell](docs/datasets/samsung_50e.md)
+  which does not validate them. On a [Samsung 50E cell](https://github.com/adityameenak/CellTwin/blob/main/docs/datasets/samsung_50e.md)
   the resistance factor followed a growth of about 20 % in repetitive ageing cycles, but
   a model-free step ratio did about as well; capacity from check-ups read about 3 % high,
-  with error bars still somewhat narrow. On a [Stanford M50T cell](docs/datasets/stanford_m50t.md),
+  with error bars still somewhat narrow. On a [Stanford M50T cell](https://github.com/adityameenak/CellTwin/blob/main/docs/datasets/stanford_m50t.md),
   whose resistance did not grow, capacity read low or high depending on the model. A
-  [rehearsal of a digital-twin test](docs/datasets/samsung_50e_rehearsal.md) on the
+  [rehearsal of a digital-twin test](https://github.com/adityameenak/CellTwin/blob/main/docs/datasets/samsung_50e_rehearsal.md) on the
   Samsung cell did not pass, also after the model was revised.
 - Ageing forecasts are unreliable on the NASA cells.
 - The optional electrochemical models borrow another cell's parameter set and are worse
@@ -453,11 +459,11 @@ for that, see the experimental results above.
    but the forecasts are not reliable. Next: a multi-condition dataset and better laws.
 7. **Electrochemical models**: optional PyBaMM SPM and SPMe with fitting are done but
    do not yet predict the tested cell well. Next: a suitable parameter set.
-8. Documentation site, PyPI release and an interactive dashboard.
+8. Documentation site and an interactive dashboard.
 
 ## Contributing
 
-Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development
+Contributions are welcome. See [CONTRIBUTING.md](https://github.com/adityameenak/CellTwin/blob/main/CONTRIBUTING.md) for the development
 setup, coding standards and the scientific-validation requirements for new models.
 Use only public, appropriately licensed or synthetic data.
 
@@ -471,4 +477,4 @@ Use only public, appropriately licensed or synthetic data.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/adityameenak/CellTwin/blob/main/LICENSE).

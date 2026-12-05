@@ -6,6 +6,10 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-05
+
+First release on PyPI.
+
 ### Added
 
 - `load_stanford_test` reads the capacity, pulse and ageing records of the Stanford
@@ -39,6 +43,7 @@ All notable changes are documented here. The format follows
   before; the capacity estimate is unchanged.
 - `CapacitySegment` has a `soc_change_bias` field, and history files are written with
   `schema_version` 2. Version 1 files are still read.
+- Releases are published to PyPI from GitHub by trusted publishing.
 
 ## [0.2.0] - 2026-12-03
 

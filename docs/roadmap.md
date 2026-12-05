@@ -53,5 +53,5 @@ well. Next: a parameter set suited to the cell (or measured for it), temperature
 dependence, DFN support.
 
 ## 8. Distribution and interface
-Hosted documentation, PyPI release, interactive Streamlit dashboard, optional Plotly
+Hosted documentation, interactive Streamlit dashboard, optional Plotly
 figures.

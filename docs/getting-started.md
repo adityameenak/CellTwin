@@ -3,19 +3,25 @@
 ## Installation
 
 ```bash
+pip install celltwin
+```
+
+The synthetic datasets and examples used below are in the repository. To follow along,
+install from a clone:
+
+```bash
 git clone https://github.com/adityameenak/CellTwin.git CellTwin
 cd CellTwin
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
-CellTwin is not yet published on PyPI, so install from a clone. From an existing
-checkout, begin at the virtual-environment step. For an ordinary installation use
-`pip install .`; the editable dev install above is for contributors.
+From an existing checkout, begin at the virtual-environment step. The editable dev
+install above is for contributors.
 
 CellTwin requires Python ≥ 3.11 and depends on NumPy, SciPy, pandas and Matplotlib.
 The [electrochemical models](electrochemical.md) additionally need PyBaMM:
-`pip install -e ".[dev,pybamm]"`.
+`pip install "celltwin[pybamm]"`, or `pip install -e ".[dev,pybamm]"` in a clone.
 
 ## A first calibration
 
