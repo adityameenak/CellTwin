@@ -3,13 +3,13 @@
 ## Installation
 
 ```bash
-git clone git@github.com:adityameenak/CellTwin.git CellTwin
+git clone https://github.com/adityameenak/CellTwin.git CellTwin
 cd CellTwin
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
-Repository access is required while the repository is private. From an existing
+CellTwin is not yet published on PyPI, so install from a clone. From an existing
 checkout, begin at the virtual-environment step. For an ordinary installation use
 `pip install .`; the editable dev install above is for contributors.
 

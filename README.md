@@ -37,7 +37,7 @@ models can be run [optionally](docs/electrochemical.md).
 ## Installation
 
 CellTwin requires Python 3.11 or newer. It is not yet published on PyPI; install from
-a clone of the repository (access is needed while it is private):
+a clone of the repository:
 
 ```bash
 git clone https://github.com/adityameenak/CellTwin.git CellTwin
