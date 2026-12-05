@@ -34,6 +34,17 @@ discharge-positive convention. A few samples in the check-ups repeat the previou
 stamp (39 in all); the later sample of each pair is dropped. There is no library adapter
 for this dataset: the loader is part of the example.
 
+**Holes in the check-up logs.** Eleven check-ups have 25 minute stretches with no
+samples where the last sample before still shows current, although the cell was resting
+(one to three per file; the first check-up and the ageing records have none). The
+capacity estimator discards a segment that spans such a hole, but the state filter holds
+the last current across it, which invents 0.8 to 1 Ah. This was found after the results
+below. Rerunning the check-ups with the current set to zero in the holes (an
+assumption, not a measurement) changed the check-up resistance comparison from 2.6 to
+2.9 % mean difference against the 1 s pulses (worst 4.4 to 4.0 %), left its overall
+rise at 17.6 %, and moved capacity by at most 0.01 Ah. The numbers below are from the
+files as they are.
+
 ## Method
 
 `python examples/samsung_50e_ageing.py` (several minutes).

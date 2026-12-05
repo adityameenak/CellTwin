@@ -227,7 +227,13 @@ changed R0 alone is not evidence of ageing.
 ## Limitations
 
 - The twin as a whole has not been validated on an ageing cell; it holds no thermal or
-  ageing model.
+  ageing model. A [rehearsal on one ageing cell](datasets/samsung_50e_rehearsal.md) did
+  not pass: simple rivals tracked capacity and resistance better.
+- One resistance factor and baseline serve every record, whatever its temperature, so
+  records at different temperatures need temperature-dependent parameters. On the
+  rehearsal cell these made the factor far more consistent, though not exactly so, and
+  the rehearsal still did not pass. They are also much slower in the filter, and
+  `recalibrate` does not support them.
 - Prediction bands are not calibrated, above all in the cold.
 - The reported capacity and resistance uncertainties are too small.
 - Logging gaps are integrated across by the filter.

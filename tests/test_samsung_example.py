@@ -13,6 +13,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from celltwin.data import CyclingData
+
 REPOSITORY = Path(__file__).resolve().parents[1]
 ROOT = Path(
     os.environ.get(
@@ -78,3 +80,32 @@ def test_real_resistance_and_capacity_on_the_aged_cell(example):
     result = example.track(cell, noise, before, cell.parameter_tracker(noise))
     assert pulses[0]["capacity_ah"] == pytest.approx(4.808, abs=0.001)
     assert result.capacity_ah[-1] == pytest.approx(4.949, abs=0.003)
+
+
+def test_rehearsal_stops_at_a_hole_in_the_log(example):
+    rehearsal = pytest.importorskip("samsung_50e_rehearsal")
+    time = np.array([0.0, 10.0, 20.0, 1520.0, 3000.0, 3010.0])
+    current = np.array([0.0, 2.0, 2.0, 0.0, 0.0, 0.0])  # the long step at 20 s is under load
+    data = CyclingData.from_arrays(time, current, np.full(6, 3.7))
+    record = rehearsal.Record("03_CU", data, np.zeros(6), -1.0, 0.0)
+    assert rehearsal.first_hole(record) == 20.0
+    index, start = rehearsal.prediction_samples(record)
+    assert start == 0
+    assert time[index].max() <= 20.0
+    # a long step at rest is not a hole
+    record.data = CyclingData.from_arrays(time, np.zeros(6), np.full(6, 3.7))
+    assert rehearsal.first_hole(record) == np.inf
+    assert rehearsal.line_through([0.0, 10.0], [5.0, 4.0], 20.0) == pytest.approx(3.0)
+    assert rehearsal.line_through([0.0], [5.0], 20.0) == 5.0
+
+
+def test_rehearsal_places_each_set_at_its_fitted_temperature(example):
+    rehearsal = pytest.importorskip("samsung_50e_rehearsal")
+    # C/20 discharge (step 32) ends at the second sample; only later samples are fitted
+    time = np.arange(6.0) * 100.0
+    temperature = np.array([5.0, 6.0, 20.0, 22.0, 24.0, 90.0])
+    data = CyclingData.from_arrays(
+        time, np.zeros(6), np.full(6, 3.7), temperature_c=temperature[[0, 1, 2, 3, 4, 4]]
+    )
+    step = np.array([32, 32, 501, 501, 501, 501])
+    assert rehearsal.fitted_temperature((data, step)) == pytest.approx(23.0)

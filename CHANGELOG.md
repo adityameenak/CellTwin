@@ -21,6 +21,9 @@ All notable changes are documented here. The format follows
   the growth, as did a model-free step ratio; capacity read about 3 % high, about half
   of it from the hysteresis correction at rests. Two ageing cells are not a validation.
 - `CapacityEstimator` settings `rest_hysteresis_v` and `hysteresis_uncertainty`.
+- `examples/samsung_50e_rehearsal.py` and its results page: one ageing cell's records
+  ingested in order and scored against pass marks. The twin did not pass, also with a
+  model calibrated at three temperatures, which tracked resistance better on average.
 
 ### Changed
 

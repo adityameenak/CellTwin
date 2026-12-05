@@ -127,8 +127,14 @@ def thin(data: CyclingData) -> np.ndarray:
     return keep
 
 
-def calibrate(record: Record) -> tuple[DigitalTwin, EKFNoise, float, list[str]]:
-    """New-cell model from the first check-up."""
+def calibrate(
+    record: Record, ocv_curve: Any = None
+) -> tuple[DigitalTwin, EKFNoise, float, list[str]]:
+    """New-cell model from the first check-up.
+
+    Capacity comes from the record's own C/20 discharge, and so does the OCV curve
+    unless one is given.
+    """
     data, step = record
     low_rate = np.isin(step, (CHARGE_STEP, DISCHARGE_STEP))
     ocv = pseudo_ocv_from_low_rate_test(
@@ -140,7 +146,7 @@ def calibrate(record: Record) -> tuple[DigitalTwin, EKFNoise, float, list[str]]:
     pulses = thin(data) & (np.arange(len(data)) >= start)
     subset = CyclingData(data.frame[pulses].reset_index(drop=True))
     cell = DigitalTwin(nominal_capacity_ah=ocv.discharge_capacity_ah, name=f"{CELL} new")
-    cell.set_ocv_curve(ocv.curve)
+    cell.set_ocv_curve(ocv.curve if ocv_curve is None else ocv_curve)
     options: dict[str, Any] = {"initial_soc": 0.0, "initial_hysteresis": -1.0}
     constant = cell.fit(subset, parameters=STRUCTURE, **options)
     fit = cell.fit(
